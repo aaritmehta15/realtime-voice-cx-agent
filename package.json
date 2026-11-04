@@ -1,0 +1,48 @@
+{
+  "name": "realtime-voice-cx-agent",
+  "version": "1.0.0",
+  "description": "An enterprise-grade, browser-based AI Voice Customer Experience (CX) Agent built for Aura Skincare, a premium Indian D2C organic skincare brand.",
+  "main": "index.js",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "test": "npx tsx scripts/test-engine.mjs && npx tsx scripts/test-api.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aaritmehta15/realtime-voice-cx-agent.git"
+  },
+  "keywords": [
+    "voice-ai",
+    "customer-experience",
+    "realtime-voice",
+    "nextjs",
+    "react19",
+    "speech-recognition",
+    "edge-tts",
+    "ecommerce"
+  ],
+  "author": "Aarit Mehta",
+  "license": "MIT",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/aaritmehta15/realtime-voice-cx-agent/issues"
+  },
+  "homepage": "https://github.com/aaritmehta15/realtime-voice-cx-agent#readme",
+  "dependencies": {
+    "lucide-react": "^1.61.0",
+    "next": "^16.4.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "ws": "^8.22.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.19.2",
+    "typescript": "^7.0.2"
+  }
+}
