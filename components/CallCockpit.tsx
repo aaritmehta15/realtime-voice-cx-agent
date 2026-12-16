@@ -13,7 +13,7 @@ import {
   getCustomerPersonalizedGreeting
 } from '@/lib/customerAccounts';
 import { addTelemetryRecord } from '@/lib/telemetryStore';
-import { fetchSpeech, isPlaybackEcho, listenToCaller, selectFallbackVoice } from '@/lib/callAudio';
+import { fetchSpeech, listenToCaller, PlaybackHistory, selectFallbackVoice } from '@/lib/callAudio';
 
 type CallState = 'idle' | 'listening' | 'thinking' | 'speaking';
 
@@ -36,7 +36,7 @@ export default function CallCockpit() {
   const audioContext = useRef<AudioContext | null>(null);
   const gain = useRef<GainNode | null>(null);
   const turn = useRef<AbortController | null>(null);
-  const playback = useRef({ text: '', until: 0 });
+  const playback = useRef(new PlaybackHistory());
   const greeting = useRef<{ text: string; audio: Promise<ArrayBuffer | null> } | null>(null);
 
   useEffect(() => {
@@ -66,7 +66,7 @@ export default function CallCockpit() {
     turn.current?.abort();
     turn.current = null;
     gain.current = null;
-    playback.current.until = Math.min(playback.current.until, Date.now() + 300);
+    playback.current.end();
   }
 
   function disconnect() {
@@ -98,13 +98,13 @@ export default function CallCockpit() {
     const finish = (failed = false) => {
       if (signal.aborted) return;
       gain.current = null;
-      playback.current.until = failed ? 0 : Date.now() + 350;
+      playback.current.end();
       turn.current = null;
       setAudioUnavailable(failed);
       setCallState('listening');
     };
     const started = () => {
-      playback.current = { text, until: Infinity };
+      playback.current.start(text);
       setAudioUnavailable(false);
       setCallState('speaking');
     };
@@ -201,10 +201,9 @@ export default function CallCockpit() {
     node.gain.setTargetAtTime(1, now + 0.65, 0.05);
   }
 
-  function handleSpeech(text: string, final: boolean) {
+  function handleSpeech(transcript: string, final: boolean) {
+    const text = playback.current.callerText(transcript, final);
     if (!text) return;
-    const recent = playback.current;
-    if (Date.now() < recent.until && isPlaybackEcho(text, recent.text)) return;
     if (final) {
       void processUserUtterance(text);
     } else {
@@ -217,7 +216,7 @@ export default function CallCockpit() {
   function handleStartCall(prompt?: string) {
     session.current++;
     caller.current = activeCustomer;
-    playback.current = { text: '', until: 0 };
+    playback.current = new PlaybackHistory();
     transcriptRef.current = [];
     setIsCallActive(true);
     setCallState('thinking');

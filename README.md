@@ -6,7 +6,7 @@
 [![React 19](https://img.shields.io/badge/React-19.3.1-blue?style=for-the-badge&logo=react)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-3178C6?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
 [![Turbopack](https://img.shields.io/badge/Turbopack-Enabled-0284C7?style=for-the-badge)](https://turbo.build/pack)
-[![Tests](https://img.shields.io/badge/Tests-78%2F78%20Passing-10B981?style=for-the-badge)](./scripts)
+[![Tests](https://img.shields.io/badge/Tests-86%2F86%20Passing-10B981?style=for-the-badge)](./scripts)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](https://opensource.org/licenses/MIT)
 
 **An enterprise-grade, sub-second latency browser voice assistant for D2C e-commerce with real-time Indian neural speech (`en-IN`), active client-side barge-in, reverse-engineered `Sec-MS-GEC` v2 DRM protocol, and deterministic policy guardrails.**
@@ -107,7 +107,7 @@ We selected a Decoupled Serverless Modular Voice Architecture built with Next.js
    - **The Problem:** Standard Speech-to-Text often transcribes Order IDs phonetically in multiple ways (*"ORD 101"*, *"order 101"*, *"ORD one zero one"*, *"o r d 101"*), causing database lookup failures. Furthermore, long agent answers felt like an un-interruptible monologue that trapped the user.
    - **The Solution:** 
      - Engineered a multi-stage regex entity extractor in `lib/orderDatabase.ts` that handles spoken numerical variations and normalizes them into canonical `ORD-XXX` format before querying the database.
-     - During playback, speech recognition stays active. Speech onset lowers the audio volume and a new partial or final transcript interrupts Aria. Matching playback text is filtered as echo.
+     - During playback, speech recognition stays active. Speech onset lowers the audio volume and a new partial or final transcript interrupts Aria. The microphone requests echo cancellation, and the client checks delayed and approximate transcripts against recent playback.
 
 2. **Reverse-Engineering Microsoft's Breaking Upstream Protocol Update (`Sec-MS-GEC` v2 DRM Migration):**
    - **The Problem:** Microsoft deprecated legacy v1 handshakes globally; all v1 requests were rejected with `Unexpected server response: 200` (WebSocket protocol downgrade / rejection) and strictly mandated a brand-new **`Sec-MS-GEC` v2 DRM protocol** (`Sec-MS-GEC-Version: 2-143.0.3650.75`), breaking third-party voice libraries worldwide overnight.
@@ -135,10 +135,10 @@ We selected a Decoupled Serverless Modular Voice Architecture built with Next.js
 
 ## 6. Testing & Deterministic Verification
 
-The codebase includes an automated unit and integration test suite covering 78 distinct test cases.
+The codebase includes an automated unit and integration test suite covering 86 distinct test cases.
 
 ```bash
-# Run Policy Engine, Regex Normalizer & Voice AST Unit Tests (52 Tests)
+# Run Policy Engine, Regex Normalizer & Voice AST Unit Tests (60 Tests)
 npx tsx scripts/test-engine.mjs
 
 # Run Serverless API Route Integration Tests (26 Tests)

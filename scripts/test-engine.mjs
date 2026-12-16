@@ -105,7 +105,7 @@ assert(findOrdersByCustomerName('Priya').length === 3, 'First name lookup includ
 assert(getOrderDetails('Priya Sharma').error === 'MULTIPLE_ORDERS', 'A name alone never picks the first order');
 assert(getOrderDetails('Priya ORD-999').found === false, 'An unknown ID stays unknown even with a matching name');
 
-import { selectFallbackVoice, isPlaybackEcho } from '../lib/callAudio.ts';
+import { selectFallbackVoice, isPlaybackEcho, PlaybackHistory } from '../lib/callAudio.ts';
 const unknown = { name: 'Default English', lang: 'en-IN' };
 const male = { name: 'Microsoft Ravi Natural', lang: 'en-IN' };
 const zira = { name: 'Microsoft Zira Desktop', lang: 'en-US' };
@@ -115,6 +115,19 @@ assert(selectFallbackVoice([male, zira]) === zira, 'Select a known female fallba
 assert(selectFallbackVoice([zira, neerja]) === neerja, 'Prefer Neerja when available');
 assert(isPlaybackEcho('calling Aura', 'Thank you for calling Aura.'), 'Filter partial playback echo');
 assert(!isPlaybackEcho('Wait', 'Please wait'), 'Allow direct interruptions');
+
+const playback = new PlaybackHistory();
+playback.start('Namaste Priya! I am Aria from Aura Skincare. Which order or product can I help you with?');
+assert(!playback.callerText("I'm Arya from our skin care", true), 'Ignore misheard greeting audio');
+assert(!playback.callerText('which order of product can I help you', false), 'Ignore imperfect interim echo');
+assert(playback.callerText('can I help you with wait track my order', true) === 'wait track my order', 'Keep a caller interruption mixed with echo');
+assert(playback.callerText("can I help you with don't cancel my order", true) === "don't cancel my order", 'Preserve negative instructions');
+playback.end();
+playback.start('Order O-R-D 101 for Vitamin C Serum 30ml is out for delivery.');
+assert(!playback.callerText('I am Aria from Aura Skincare', true), 'Ignore the previous reply arriving late');
+assert(!playback.callerText('order one zero one for vitamin c serum thirty milliliters', true), 'Ignore spoken order and unit variants');
+assert(playback.callerText('order 102', true) === 'order 102', 'Allow a different order number');
+assert(playback.callerText('cancel order 101', true) === 'cancel order 101', 'Allow a new request about the same order');
 
 // 6. BOTANICAL PRODUCT & INGREDIENT CATALOG TESTS
 console.log('\n🌿 Group 6: Product & Ingredient Knowledge Base');
