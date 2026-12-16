@@ -121,12 +121,23 @@ async function loadSpeech(text: string, key: string) {
 }
 
 export async function GET(req: NextRequest) {
-  const rawText = new URL(req.url).searchParams.get('text');
-  if (!rawText) {
+  return speechResponse(new URL(req.url).searchParams.get('text'));
+}
+
+export async function POST(req: NextRequest) {
+  const body = await req.json().catch(() => null);
+  return speechResponse(body?.text);
+}
+
+async function speechResponse(rawText: unknown) {
+  if (typeof rawText !== 'string' || !rawText) {
     return NextResponse.json({ error: 'text param required' }, { status: 400 });
   }
 
-  const text = normalizeTextForVoice(rawText).slice(0, 400).trim();
+  if (rawText.length > 2000) {
+    return NextResponse.json({ error: 'Text exceeds 2000 characters' }, { status: 413 });
+  }
+  const text = normalizeTextForVoice(rawText).trim();
   if (!text) {
     return NextResponse.json({ error: 'empty text after normalization' }, { status: 400 });
   }
@@ -141,7 +152,7 @@ export async function GET(req: NextRequest) {
       headers: {
         'Content-Type': 'audio/mpeg',
         'Content-Length': buf.length.toString(),
-        'Cache-Control': 'public, max-age=86400',
+        'Cache-Control': 'private, no-store',
         'X-Cache': cached ? 'HIT' : 'MISS',
         'X-Voice': 'en-IN-NeerjaNeural',
       },

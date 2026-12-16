@@ -191,7 +191,7 @@ export default function PostCallModal({ isOpen, onClose, summary, transcript }: 
             <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Call Duration</div>
             <div style={{ fontSize: '13px', fontWeight: 700, color: '#60A5FA', display: 'flex', alignItems: 'center', gap: '4px' }}>
               <Clock size={13} />
-              <span>{summary.duration_seconds || 18} seconds</span>
+              <span>{summary.duration_seconds ?? 0} seconds</span>
             </div>
           </div>
         </div>

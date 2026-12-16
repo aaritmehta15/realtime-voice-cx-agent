@@ -1,14 +1,17 @@
 'use client';
 
 import { DEMO_CUSTOMER } from '@/lib/brandKnowledge';
-import { Package, CheckCircle2, AlertTriangle, XCircle, HelpCircle, MessageSquare } from 'lucide-react';
+import type { Order } from '@/lib/types';
+import { Package, MessageSquare } from 'lucide-react';
 
 interface SampleInquiriesProps {
+  orders: Order[];
   onSelectScenario: (prompt: string) => void;
   disabled?: boolean;
 }
 
-export default function SampleInquiries({ onSelectScenario, disabled }: SampleInquiriesProps) {
+export default function SampleInquiries({ orders, onSelectScenario, disabled }: SampleInquiriesProps) {
+  const faceWashCancelled = orders.some(order => order.orderId === 'ORD-103' && order.status === 'Cancelled');
   const SAMPLE_ORDERS = [
     {
       id: 'ORD-101',
@@ -21,9 +24,8 @@ export default function SampleInquiries({ onSelectScenario, disabled }: SampleIn
       prompts: [
         { label: 'Track Order', text: 'Where is my order ORD-101?' },
         { label: 'Request Cancel', text: 'I want to cancel my order ORD-101' },
-        { label: '48h Damaged Bottle', text: 'My serum bottle arrived shattered today. Can you replace it?' }
+        { label: 'Report Damage', text: 'My serum from ORD-101 arrived shattered today. Can you replace it?' }
       ],
-      policyNote: 'Dispatched with carrier. Cancellation forbidden. 48h replacement eligible with photo.'
     },
     {
       id: 'ORD-102',
@@ -35,9 +37,8 @@ export default function SampleInquiries({ onSelectScenario, disabled }: SampleIn
       statusColor: '#10B981',
       prompts: [
         { label: 'Request Return', text: 'Can I return order ORD-102? I bought it 14 days ago.' },
-        { label: '14d Damaged Claim', text: 'My sunscreen arrived damaged 14 days ago. Can I get a replacement?' }
+        { label: '14d Damaged Claim', text: 'My sunscreen from ORD-102 arrived damaged 14 days ago. Can I get a replacement?' }
       ],
-      policyNote: 'Delivered 14 days ago. Exceeds 7-day return and 48-hour damage reporting window.'
     },
     {
       id: 'ORD-103',
@@ -45,12 +46,11 @@ export default function SampleInquiries({ onSelectScenario, disabled }: SampleIn
       product: 'Green Tea Face Wash + Toner',
       value: '₹850',
       carrier: 'Warehouse (Unassigned)',
-      status: 'Processing',
-      statusColor: '#F59E0B',
-      prompts: [
-        { label: 'Cancel Order', text: 'Please cancel my order ORD-103' },
-      ],
-      policyNote: 'In warehouse queue. Fully eligible for instant cancellation.'
+      status: faceWashCancelled ? 'Cancelled' : 'Processing',
+      statusColor: faceWashCancelled ? '#F87171' : '#F59E0B',
+      prompts: faceWashCancelled
+        ? [{ label: 'Check Status', text: 'Check order ORD-103' }]
+        : [{ label: 'Cancel Order', text: 'Please cancel my order ORD-103' }]
     }
   ];
 
@@ -58,7 +58,7 @@ export default function SampleInquiries({ onSelectScenario, disabled }: SampleIn
     { label: 'Vitamin C Ingredients', prompt: 'What active ingredients are in your Vitamin C serum and how do I apply it?' },
     { label: 'Sunscreen on Oily Skin', prompt: 'Is your sunscreen suitable for oily skin and does it leave a white cast?' },
     { label: 'Kumkumadi Oil Benefits', prompt: 'What are the ingredients and skin benefits of Kumkumadi Night Oil?' },
-    { label: 'List My Orders', prompt: 'Hi, I am Priya Sharma. What are my orders?' },
+    { label: 'List My Orders', prompt: 'What are my orders?' },
     { label: 'Product Exchange Rule', prompt: 'Can I exchange my sunscreen for the Kumkumadi night oil?' },
     { label: 'Shipping Rules', prompt: 'What are your delivery charges and timelines?' },
     { label: 'COD Limit', prompt: 'Is Cash on Delivery available, and what is the limit?' },

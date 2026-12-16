@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getOrderDetails, cancelOrder, getAllOrders, normalizeOrderId, findOrdersByCustomerName } from '@/lib/orderDatabase';
+import { getOrderDetails, cancelOrder, getAllOrders, normalizeOrderId, orderIdsInSpeech, findOrdersByCustomerName } from '@/lib/orderDatabase';
 import { normalizeTextForVoice } from '@/lib/voiceNormalizer';
 import { CustomerProfile } from '@/lib/types';
 
@@ -7,7 +7,7 @@ const SYSTEM_PROMPT = `You are Aria, an intelligent, empathetic, and professiona
 
 AURA SKINCARE BRAND & POLICY RULES (STRICT):
 1. SHIPPING:
-   - Free delivery on orders above ₹499.
+   - Free delivery on orders of ₹499 or more.
    - Orders below ₹499 have a flat ₹50 shipping fee.
    - Standard delivery takes 3 to 5 business days via BlueDart and Delhivery.
 2. RETURN & REFUND POLICY:
@@ -88,12 +88,26 @@ const TOOL_DEFINITIONS = [
 
 type Message = { role: string; content: string };
 
+function shippingAnswer(text: string) {
+  if (!/\b(shipping|delivery|deliver)\b/.test(text) ||
+      !/\b(free|cost|charge|charges|fees?|price|how much|timelines?)\b/.test(text)) return null;
+  const amount = text.match(/(?:₹|rs\.?|inr|for|worth|of)\s*([\d,]+)|([\d,]+)\s*rupees?/);
+  const value = Number((amount?.[1] || amount?.[2])?.replaceAll(',', ''));
+  let price = 'Shipping is free for orders of 499 Rupees or more and costs 50 Rupees below that.';
+  if (value > 0) price = value >= 499 ? 'Your order qualifies for free shipping.' : 'Shipping costs 50 Rupees for that amount.';
+  return { message: price + ' Delivery takes 3 to 5 business days.', toolCalls: [] };
+}
+
 function resolveOrderRequest(text: string, messages: Message[], profile?: CustomerProfile) {
   const lower = text.toLowerCase();
-  const id = normalizeOrderId(text);
+  if (/\b(flight|cricket|goa|weather|hotel|movie|exchange|ingredients|cash on delivery|cod)\b/.test(lower)) return null;
+  const shipping = shippingAnswer(lower);
+  if (shipping) return shipping;
+  const ids = orderIdsInSpeech(text);
+  const id = ids.length === 1 ? ids[0] : null;
   const named = findOrdersByCustomerName(text);
   const orders = named.length ? named : getAllOrders().filter(order =>
-    profile?.orderIds?.includes(order.orderId) && order.customerName === profile.name
+    profile && profile.id !== 'guest' && order.customerName.toLowerCase() === profile.name.toLowerCase()
   );
   const previous = messages.filter(message => message.role === 'assistant').at(-1)?.content ?? '';
   const pending = previous.match(/^Which order should I (track|cancel|return|check for damage)\?/i)?.[1];
@@ -103,35 +117,56 @@ function resolveOrderRequest(text: string, messages: Message[], profile?: Custom
   const tracking = /\b(track|tracking|status|where is|where's|when will|my orders?|my package|my shipment|list orders|show orders)\b/.test(lower);
   const words = lower.split(/\W+/);
   const products = orders.filter(order => {
-    const keywords = order.product.toLowerCase().match(/[a-z]{4,}/g) ?? [];
-    return keywords.some(word => words.includes(word));
+    const keywords: string[] = order.product.toLowerCase().match(/[a-z]{4,}/g) ?? [];
+    return keywords.some(word => !['face', 'green', 'hydrating', 'glow'].includes(word) && words.includes(word)) ||
+      (keywords.includes('green') && /\bgreen tea\b|\bfacewash\b/.test(lower));
   });
-  const selection = id || (products.length === 1 ? products[0].orderId : null);
-  const multipleIds = new Set(lower.match(/\b\d{3,5}\b/g)).size > 1;
-  if (cancellation && (multipleIds || (id && products.some(order => order.orderId !== id)))) {
-    return { message: 'Which order should I cancel? Please give one order number.', toolCalls: [] };
-  }
-  const clarification = pending && selection && !/\b(how|why|when|what|where|track|status|instead|actually|no|never|not)\b/.test(lower);
-  if (!id && !damage && !cancellation && !returns && !tracking && !clarification) return null;
-  if (/\b(policy|policies|exchange|ingredients|charges|fees|cash on delivery|flight|weather|hotel)\b/.test(lower)) return null;
+  const productId = products.length === 1 ? products[0].orderId : null;
+  const referringBack = /\b(it|that one|that order|this order)\b/.test(lower);
+  const priorId = referringBack && !pending ? normalizeOrderId(previous) : null;
+  const selection = id || productId || (orders.some(order => order.orderId === priorId) ? priorId : null);
+  const selectionOnly = pending && selection && words.every(word =>
+    !word || /^(the|my|its|it|is|please|number|order|ord|o|r|d|one|two|three|four|five|six|seven|eight|nine|zero|oh|hundred|and|\d+)$/.test(word) ||
+    products.some(order => order.product.toLowerCase().split(/\W+/).includes(word))
+  );
+  if (!ids.length && !damage && !cancellation && !returns && !tracking && !selectionOnly) return null;
+  if (/\b(policy|policies)\b/.test(lower)) return null;
 
   let action = 'track';
   if (damage) action = 'check for damage';
-  else if (cancellation) action = 'cancel';
   else if (returns) action = 'return';
-  else if (clarification) action = pending;
+  else if (cancellation) action = 'cancel';
+  else if (selectionOnly) action = pending;
 
-  const askingEligibility = /\b(can i|could i|eligible|possible|how|whether|what|why|when|did|will i|if|would i)\b/.test(lower);
-  if (action === 'cancel' && /\b(don['’]?t|do not|never|can['’]?t|cannot|not|stop|no longer|avoid|unless|except)\b/.test(lower)) {
+  if (ids.length > 1 || (id && products.length && !products.some(order => order.orderId === id))) {
+    if (pending && !cancellation && !returns && !damage && !tracking) action = pending;
+    return { message: `Which order should I ${action}? Please give one order number.`, toolCalls: [] };
+  }
+  if (/\brefund\b/.test(lower) && /\b(status|pending|where|when|received|credited)\b/.test(lower)) {
+    return { message: 'Refunds usually take 5 to 7 business days after approval. I cannot see individual payment updates. Please contact support@auraskin.com with your order number.', toolCalls: [] };
+  }
+  if (action === 'cancel' && /\b(don['’]?t|do not|never|can['’]?t|cannot|not|stop|no longer|avoid|unless|except|keep|forget|change my mind)\b/.test(lower)) {
     return { message: 'I have left your orders as they are.', toolCalls: [] };
   }
-  if (action === 'cancel' && /\b(and|or|both|all)\b/.test(lower)) {
-    return { message: 'Which order should I cancel? Please give one order number.', toolCalls: [] };
+
+  // Questions, reported speech and conditional requests must never execute a cancellation.
+  const request = lower
+    .replace(/^(?:(?:hey|hi|aria|okay|ok|yes|please|kindly|now)[,\s]+)+/, '')
+    .replace(/^(?:(?:can|could|would|will) you|i (?:want|need|would like)(?: you)? to|i['’]d like to)\s+/, '');
+  const directRequest = /^(?:please |kindly )?cancel\b/.test(request);
+  const conditional = /\b(if|whether|unless|before|after|until|fee|cost|charges?|possible|allowed|instead|or|both|all|maybe|later|why|how|what|when|did|eligible|tomorrow|subscription|membership|appointment|ticket)\b/.test(lower);
+  const askingEligibility = action === 'cancel' && (conditional || (!directRequest && !selectionOnly));
+  if (action === 'cancel' && /\b(fee|cost|charges?)\b/.test(lower)) {
+    return { message: 'The cancellation policy does not specify a fee. Please contact support@auraskin.com to confirm the cost.', toolCalls: [] };
   }
-  if (action === 'cancel' && askingEligibility && !selection) {
+  if (askingEligibility && !selection) {
     return { message: 'Only processing orders can be cancelled. To cancel one, say cancel followed by its order number.', toolCalls: [] };
   }
 
+  const target = lower.replace(/hundred and /g, 'hundred ').replace(/face wash and toner/g, 'face wash');
+  if (action === 'cancel' && (!selection || /\b(and|also)\b/.test(target))) {
+    return { message: 'Which order should I cancel? Please say the product or order number.', toolCalls: [] };
+  }
   if (orders.length > 1 && !selection) {
     if (action === 'track' && /\b(orders|all|list)\b/.test(lower)) {
       const statuses = orders.map(order => `${order.orderId}, ${order.product}, ${order.status.toLowerCase()}`);
@@ -143,9 +178,9 @@ function resolveOrderRequest(text: string, messages: Message[], profile?: Custom
   if (!orderId) return { message: `Which order should I ${action}? Please say your order number.`, toolCalls: [] };
 
   const details = getOrderDetails(orderId);
-  const toolCalls = [{ toolName: 'get_order_details', params: { order_id: orderId }, result: details }];
+  const toolCalls = [{ toolName: 'get_order_details', params: { order_id: orderId, action }, result: details }];
   if (!details.found) return { message: details.message, toolCalls };
-  if (action === 'cancel' && askingEligibility) {
+  if (askingEligibility) {
     const message = details.canCancel
       ? `${orderId} is processing and can be cancelled. Say cancel followed by the order number to proceed.`
       : `${orderId} is ${details.status?.toLowerCase()}. Only processing orders can be cancelled.`;
@@ -158,6 +193,12 @@ function resolveOrderRequest(text: string, messages: Message[], profile?: Custom
       toolCalls: [{ toolName: 'cancel_order', params: { order_id: orderId }, result }]
     };
   }
+  if ((action === 'check for damage' || action === 'return') && details.status !== 'Delivered') {
+    return {
+      message: `${orderId} is marked ${details.status?.toLowerCase()}. Returns and damage claims require a delivered order. If you already received it, please contact support@auraskin.com.`,
+      toolCalls
+    };
+  }
   if (action === 'check for damage') {
     const message = (details.daysSinceDelivery ?? 0) > 2
       ? `Your ${details.product} was delivered ${details.daysSinceDelivery} days ago. We need a photo within 48 hours of delivery, so this order is outside the replacement window.`
@@ -165,7 +206,10 @@ function resolveOrderRequest(text: string, messages: Message[], profile?: Custom
     return { message, toolCalls };
   }
   if (action === 'return') {
-    const message = (details.daysSinceDelivery ?? 0) > 7
+    if (/\b(opened|used|broken seal)\b/.test(lower) && !/\b(not|never|haven['’]?t) (?:been )?(opened|used)\b/.test(lower)) {
+      return { message: 'Opened or used items are ineligible for a return, even within 7 days.', toolCalls };
+    }
+    const message = !details.canReturn
       ? `Your ${details.product} was delivered ${details.daysSinceDelivery} days ago, outside our return window of 7 days.`
       : `For ${orderId}, we accept returns within 7 days of delivery for unopened, unused items with the original seals intact.`;
     return { message, toolCalls };
@@ -266,7 +310,7 @@ function handleDeterministicFallback(userMessage: string, customerProfile?: Cust
   // Policy inquiries (shipping, COD)
   if (lower.includes('shipping') || lower.includes('charge') || lower.includes('fee')) {
     return {
-      message: "We offer free delivery across India on orders above 499 Rupees. For orders below that, there is a flat 50 Rupees shipping fee, and delivery takes 3 to 5 business days.",
+      message: "We offer free delivery across India on orders of 499 Rupees or more. For orders below that, there is a flat 50 Rupees shipping fee, and delivery takes 3 to 5 business days.",
       toolCalls: []
     };
   }
@@ -276,6 +320,10 @@ function handleDeterministicFallback(userMessage: string, customerProfile?: Cust
       message: "Cash on delivery is available for orders up to 2,500 Rupees. You can pay by cash or scan a UPI QR code directly at your doorstep when the courier arrives.",
       toolCalls: []
     };
+  }
+
+  if (/^(?:thanks|thank you|that's all|bye|goodbye)\b/.test(lower)) {
+    return { message: 'You are welcome! Have a lovely day.', toolCalls: [] };
   }
 
   // Greeting personalized or default
@@ -297,10 +345,22 @@ export async function POST(req: NextRequest) {
   const startTime = Date.now();
 
   try {
-    const { messages, userMessage, customerProfile } = await req.json();
-
-    const conversation = messages || [{ role: 'user', content: userMessage }];
-    const latestUserMessage = userMessage || conversation[conversation.length - 1]?.content || '';
+    const body = await req.json().catch(() => null);
+    const messages: Message[] = Array.isArray(body?.messages) ? body.messages : [];
+    const latestUserMessage = body?.userMessage ?? messages.at(-1)?.content;
+    if (typeof latestUserMessage !== 'string' || !latestUserMessage.trim() ||
+        messages.some(message => !message || !['user', 'assistant'].includes(message.role) || typeof message.content !== 'string') ||
+        (body?.customerProfile && typeof body.customerProfile.name !== 'string')) {
+      return NextResponse.json({ success: false, message: 'Please provide a valid customer message.' }, { status: 400 });
+    }
+    const customerProfile: CustomerProfile | undefined = body.customerProfile;
+    if (customerProfile && !Array.isArray(customerProfile.orderIds ?? [])) {
+      return NextResponse.json({ success: false, message: 'Expected a list of order IDs.' }, { status: 400 });
+    }
+    const conversation = [...messages];
+    if (conversation.at(-1)?.role !== 'user' || conversation.at(-1)?.content !== latestUserMessage) {
+      conversation.push({ role: 'user', content: latestUserMessage });
+    }
 
     // Check environment for LLM keys
     const groqKey = process.env.GROQ_API_KEY;
@@ -308,7 +368,7 @@ export async function POST(req: NextRequest) {
     const openaiKey = process.env.OPENAI_API_KEY;
 
     // Handle clear order requests once, before any remote inference.
-    const orderReply = resolveOrderRequest(latestUserMessage, conversation, customerProfile);
+    const orderReply = resolveOrderRequest(latestUserMessage.trim(), conversation, customerProfile);
     let responseMessage = orderReply?.message ?? '';
     let toolCallsExecuted: any[] = orderReply?.toolCalls ?? [];
     let llmProvider = 'deterministic-engine';
@@ -319,6 +379,7 @@ export async function POST(req: NextRequest) {
         let baseURL = 'https://api.openai.com/v1';
         let apiKey = openaiKey || '';
         let model = 'gpt-4o-mini';
+        llmProvider = model;
 
         if (groqKey) {
           baseURL = 'https://api.groq.com/openai/v1';
@@ -326,7 +387,7 @@ export async function POST(req: NextRequest) {
           model = 'openai/gpt-oss-120b';
           llmProvider = 'groq-gpt-oss-120b';
         } else if (geminiKey) {
-          baseURL = 'https://generativelanguage.googleapis.com/v1beta/openai/';
+          baseURL = 'https://generativelanguage.googleapis.com/v1beta/openai';
           apiKey = geminiKey;
           model = 'gemini-2.5-flash';
           llmProvider = 'gemini-2.5-flash';
@@ -420,7 +481,8 @@ export async function POST(req: NextRequest) {
     }
 
     // Fallback if cloud LLM wasn't called or produced empty response
-    if (!responseMessage) {
+    if (typeof responseMessage !== 'string' || !responseMessage.trim()) {
+      llmProvider = 'deterministic-engine';
       const fallback = handleDeterministicFallback(latestUserMessage, customerProfile);
       responseMessage = fallback.message;
       toolCallsExecuted = fallback.toolCalls;

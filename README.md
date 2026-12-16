@@ -6,7 +6,7 @@
 [![React 19](https://img.shields.io/badge/React-19.3.1-blue?style=for-the-badge&logo=react)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-3178C6?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
 [![Turbopack](https://img.shields.io/badge/Turbopack-Enabled-0284C7?style=for-the-badge)](https://turbo.build/pack)
-[![Tests](https://img.shields.io/badge/Tests-86%2F86%20Passing-10B981?style=for-the-badge)](./scripts)
+[![Tests](https://img.shields.io/badge/Tests-111%2F111%20Passing-10B981?style=for-the-badge)](./scripts)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](https://opensource.org/licenses/MIT)
 
 **An enterprise-grade, sub-second latency browser voice assistant for D2C e-commerce with real-time Indian neural speech (`en-IN`), active client-side barge-in, reverse-engineered `Sec-MS-GEC` v2 DRM protocol, and deterministic policy guardrails.**
@@ -135,13 +135,13 @@ We selected a Decoupled Serverless Modular Voice Architecture built with Next.js
 
 ## 6. Testing & Deterministic Verification
 
-The codebase includes an automated unit and integration test suite covering 86 distinct test cases.
+The codebase includes an automated unit and integration test suite covering 111 distinct test cases.
 
 ```bash
-# Run Policy Engine, Regex Normalizer & Voice AST Unit Tests (60 Tests)
+# Run Policy Engine, Regex Normalizer & Voice AST Unit Tests (69 Tests)
 npx tsx scripts/test-engine.mjs
 
-# Run Serverless API Route Integration Tests (26 Tests)
+# Run Serverless API Route Integration Tests (42 Tests)
 npx tsx scripts/test-api.mjs
 ```
 

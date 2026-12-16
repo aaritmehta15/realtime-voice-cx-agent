@@ -2,9 +2,61 @@ import { NextRequest, NextResponse } from 'next/server';
 import { StructuredCallSummary, CallTranscriptTurn } from '@/lib/types';
 import { normalizeOrderId } from '@/lib/orderDatabase';
 
+function validSummary(value: StructuredCallSummary | null): value is StructuredCallSummary {
+  return !!value && typeof value.call_summary === 'string' && !!value.call_summary.trim() &&
+    (value.order_id === null || typeof value.order_id === 'string') &&
+    ['ORDER_TRACKING', 'CANCELLATION', 'RETURN_REFUND', 'POLICY_INQUIRY', 'OUT_OF_SCOPE', 'GENERAL_QUERY'].includes(value.customer_intent) &&
+    ['RESOLVED', 'DENIED_POLICY_LIMITATION', 'INFO_PROVIDED', 'ESCALATED', 'UNRESOLVED'].includes(value.resolution_status) &&
+    (value.policy_compliance_notes == null || typeof value.policy_compliance_notes === 'string');
+}
+
+function summarizeTurns(turns: CallTranscriptTurn[]): StructuredCallSummary {
+  const requests = turns.filter(turn => turn.speaker === 'customer');
+  const customerText = requests.map(turn => turn.text.toLowerCase()).join(' ');
+  const last = turns.at(-1)!;
+  const reply = turns.findLast(turn => turn.speaker === 'aria' && turn.toolCalls?.length);
+  const tool = reply?.toolCalls?.at(-1);
+  const result = tool?.result;
+  const orderId = normalizeOrderId(result?.orderId ?? tool?.params?.order_id ?? requests.at(-1)?.text);
+  const action = tool?.params?.action;
+
+  let intent: StructuredCallSummary['customer_intent'] = 'GENERAL_QUERY';
+  if (tool?.toolName === 'cancel_order' || action === 'cancel') intent = 'CANCELLATION';
+  else if (action === 'return' || action === 'check for damage') intent = 'RETURN_REFUND';
+  else if (action === 'track') intent = 'ORDER_TRACKING';
+  else if (/\bcancel/.test(customerText)) intent = 'CANCELLATION';
+  else if (/\b(return|refund|damage)/.test(customerText)) intent = 'RETURN_REFUND';
+  else if (/\b(flight|goa|weather|hotel|movie|cricket)\b/.test(customerText)) intent = 'OUT_OF_SCOPE';
+  else if (/\b(shipping|cod|cash on delivery|delivery charges)\b/.test(customerText)) intent = 'POLICY_INQUIRY';
+  else if (orderId || /\b(track|where is|my orders?|status)\b/.test(customerText)) intent = 'ORDER_TRACKING';
+
+  let status: StructuredCallSummary['resolution_status'] = 'INFO_PROVIDED';
+  let description = last.text;
+  if (last.speaker === 'customer' || last.failed || /^Which order should I/i.test(last.text)) {
+    status = 'UNRESOLVED';
+    description = 'The call ended before the last request could be resolved.';
+  } else if (result?.found === false || result?.error === 'ORDER_NOT_FOUND') {
+    status = 'UNRESOLVED';
+    description = 'The requested order could not be identified.';
+  } else if (tool?.toolName === 'cancel_order') {
+    status = result?.success ? 'RESOLVED' : 'DENIED_POLICY_LIMITATION';
+    description = result?.success ? `The customer cancelled ${orderId} before dispatch.` : reply!.text;
+  } else if (intent === 'ORDER_TRACKING') {
+    status = 'RESOLVED';
+    if (result?.status) description = `The customer checked ${orderId}. Its status was ${result.status}.`;
+  } else if (intent === 'RETURN_REFUND' && reply) {
+    description = reply.text;
+    if (result?.status !== 'Delivered' || (action === 'check for damage' ? result?.daysSinceDelivery > 2 : !result?.canReturn) ||
+        /ineligible/i.test(reply.text)) status = 'DENIED_POLICY_LIMITATION';
+  } else if (reply) {
+    description = reply.text;
+  }
+  return { customer_intent: intent, resolution_status: status, order_id: orderId, call_summary: description };
+}
+
 export async function POST(req: NextRequest) {
   try {
-    const { transcript, durationSeconds } = await req.json();
+    const { transcript, durationSeconds } = await req.json().catch(() => null) ?? {};
 
     if (!transcript || !Array.isArray(transcript) || transcript.length === 0) {
       return NextResponse.json({
@@ -14,18 +66,25 @@ export async function POST(req: NextRequest) {
       }, { status: 400 });
     }
 
+    if (transcript.some(turn => !turn || !['aria', 'customer'].includes(turn.speaker) ||
+        typeof turn.text !== 'string' || !turn.text.trim() ||
+        (turn.toolCalls !== undefined && !Array.isArray(turn.toolCalls)))) {
+      return NextResponse.json({ success: false, error: 'INVALID_TRANSCRIPT' }, { status: 400 });
+    }
+
     const groqKey = process.env.GROQ_API_KEY;
     const geminiKey = process.env.GEMINI_API_KEY;
     const openaiKey = process.env.OPENAI_API_KEY;
 
-    let summary: StructuredCallSummary | null = null;
+    let summary = summarizeTurns(transcript);
+    const hasOrderResult = transcript.some(turn => turn.toolCalls?.length);
 
     // Build plain text dialog
     const conversationText = transcript
       .map((t: CallTranscriptTurn) => `${t.speaker.toUpperCase()}: ${t.text}`)
       .join('\n');
 
-    if (groqKey || geminiKey || openaiKey) {
+    if (!hasOrderResult && summary.resolution_status !== 'UNRESOLVED' && (groqKey || geminiKey || openaiKey)) {
       try {
         let baseURL = 'https://api.openai.com/v1';
         let apiKey = openaiKey || '';
@@ -36,7 +95,7 @@ export async function POST(req: NextRequest) {
           apiKey = groqKey;
           model = 'openai/gpt-oss-120b';
         } else if (geminiKey) {
-          baseURL = 'https://generativelanguage.googleapis.com/v1beta/openai/';
+          baseURL = 'https://generativelanguage.googleapis.com/v1beta/openai';
           apiKey = geminiKey;
           model = 'gemini-2.5-flash';
         }
@@ -60,6 +119,7 @@ Respond ONLY with valid JSON. No markdown backticks or commentary.`;
 
         const res = await fetch(`${baseURL}/chat/completions`, {
           method: 'POST',
+          signal: AbortSignal.any([req.signal, AbortSignal.timeout(4500)]),
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${apiKey}`
@@ -75,99 +135,16 @@ Respond ONLY with valid JSON. No markdown backticks or commentary.`;
           const data = await res.json();
           const content = data.choices?.[0]?.message?.content || '{}';
           const cleaned = content.replace(/^```json\s*/, '').replace(/```\s*$/, '').trim();
-          summary = JSON.parse(cleaned);
+          const candidate = JSON.parse(cleaned);
+          if (validSummary(candidate) && candidate.customer_intent !== 'CANCELLATION') summary = candidate;
         }
       } catch (err) {
         console.warn('Cloud LLM summary generation failed, using heuristic engine:', err);
       }
     }
 
-    // Deterministic Heuristic Fallback
-    if (!summary) {
-      const allText = conversationText.toLowerCase();
-
-      // A list of choices is not evidence that the caller selected its first order.
-      const turns: CallTranscriptTurn[] = transcript;
-      const lastTool = turns.at(-1)?.toolCalls?.at(-1);
-      const lastRequest = turns.filter(turn => turn.speaker === 'customer').at(-1);
-      const detectedOrderId = normalizeOrderId(lastTool?.params.order_id ?? lastRequest?.text);
-
-      // Detect Intent
-      let intent: StructuredCallSummary['customer_intent'] = 'GENERAL_QUERY';
-      let status: StructuredCallSummary['resolution_status'] = 'RESOLVED';
-      let summaryText = '';
-      let sentiment: StructuredCallSummary['customer_sentiment'] = 'SATISFIED';
-      let policyNotes = 'Aura Skincare brand policies were followed.';
-
-      const customerText = turns.filter(turn => turn.speaker === 'customer')
-        .map(turn => turn.text.toLowerCase()).join(' ');
-      if (lastTool?.toolName === 'cancel_order' || customerText.includes('cancel')) {
-        intent = 'CANCELLATION';
-        if (lastTool?.toolName === 'cancel_order' ? lastTool.result.success : allText.includes('successfully cancelled')) {
-          status = 'RESOLVED';
-          summaryText = 'The customer cancelled ' + (detectedOrderId || 'their order') + '.';
-          policyNotes = 'Cancellation permitted as order status was Processing.';
-        } else if (lastTool?.toolName === 'cancel_order' || allText.includes('cannot cancel')) {
-          status = 'DENIED_POLICY_LIMITATION';
-          summaryText = lastTool?.result.message || 'Cancellation was declined under the order policy.';
-          sentiment = 'NEUTRAL';
-          policyNotes = 'Only processing orders can be cancelled.';
-        } else {
-          status = 'UNRESOLVED';
-          summaryText = 'The caller discussed cancellation. No cancellation was confirmed.';
-        }
-      } else if (customerText.includes('return') || customerText.includes('refund')) {
-        intent = 'RETURN_REFUND';
-        if (detectedOrderId === 'ORD-102') {
-          status = 'DENIED_POLICY_LIMITATION';
-          summaryText = 'Customer requested a return for order ORD-102. Request was declined as delivery occurred 14 days ago, exceeding the 7-day policy window.';
-          sentiment = 'NEUTRAL';
-          policyNotes = '7-day return window strictly enforced for delivered items.';
-        } else {
-          status = 'INFO_PROVIDED';
-          summaryText = 'Customer inquired about Aura Skincare return and refund terms. 7-day unopened return policy was explained.';
-        }
-      } else if (customerText.includes('track') || customerText.includes('where is') || customerText.includes('my orders') || detectedOrderId) {
-        intent = 'ORDER_TRACKING';
-        status = 'RESOLVED';
-        if (!detectedOrderId && customerText.includes('my orders')) {
-          summaryText = 'The customer requested an overview of their orders.';
-        } else if (lastTool?.result.status) {
-          summaryText = `The customer checked ${detectedOrderId}. Its status was ${lastTool.result.status}.`;
-        } else if (detectedOrderId === 'ORD-101') {
-          summaryText = 'Customer asked about the delivery status of ORD-101. The order is out for delivery with BlueDart and expected by 6 PM today.';
-        } else if (detectedOrderId === 'ORD-102') {
-          summaryText = 'Customer checked status of ORD-102. Agent confirmed order was delivered 14 days ago via Delhivery.';
-        } else if (detectedOrderId === 'ORD-103') {
-          summaryText = 'Customer checked status of ORD-103. Order is currently in Processing at the warehouse.';
-        } else {
-          summaryText = `Customer requested tracking for ${detectedOrderId || 'their order'}. Real-time fulfillment status was provided.`;
-        }
-      } else if (allText.includes('flight') || allText.includes('goa')) {
-        intent = 'OUT_OF_SCOPE';
-        status = 'INFO_PROVIDED';
-        summaryText = 'Customer made an out-of-scope inquiry. Agent politely redirected focus to Aura Skincare inquiries.';
-        sentiment = 'NEUTRAL';
-      } else if (allText.includes('shipping') || allText.includes('cod')) {
-        intent = 'POLICY_INQUIRY';
-        status = 'INFO_PROVIDED';
-        summaryText = 'Customer inquired about Aura Skincare shipping thresholds and COD availability.';
-      } else {
-        summaryText = 'Customer had a general support inquiry with Aria regarding Aura Skincare.';
-      }
-
-      summary = {
-        customer_intent: intent,
-        order_id: detectedOrderId,
-        resolution_status: status,
-        call_summary: summaryText,
-        customer_sentiment: sentiment,
-        policy_compliance_notes: policyNotes
-      };
-    }
-
     summary.timestamp = new Date().toISOString();
-    summary.duration_seconds = durationSeconds || Math.round(transcript.length * 4.5);
+    summary.duration_seconds = Number.isFinite(durationSeconds) && durationSeconds >= 0 ? Math.round(durationSeconds) : 0;
 
     return NextResponse.json({
       success: true,

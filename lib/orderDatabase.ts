@@ -66,46 +66,45 @@ function getStore(): Record<string, Order> {
  * - "one zero one", "one hundred one"
  * - "o r d 101"
  */
-export function normalizeOrderId(rawInput: string | null | undefined): string | null {
-  if (!rawInput) return null;
+const numberWords: Record<string, string> = {
+  zero: '0', oh: '0', one: '1', two: '2', three: '3', four: '4',
+  five: '5', six: '6', seven: '7', eight: '8', nine: '9'
+};
 
-  let text = String(rawInput).trim().toLowerCase();
-
-  // Convert spoken word numbers to digits
-  const wordToNumMap: Record<string, string> = {
-    'zero': '0', 'one': '1', 'two': '2', 'three': '3', 'four': '4',
-    'five': '5', 'six': '6', 'seven': '7', 'eight': '8', 'nine': '9'
-  };
-
-  for (const [word, digit] of Object.entries(wordToNumMap)) {
-    text = text.replace(new RegExp(`\\b${word}\\b`, 'g'), digit);
+export function orderIdsInSpeech(input: string): string[] {
+  const text = input.toLowerCase()
+    .replace(/\b(zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/g, word => numberWords[word])
+    .replace(/\b(\d)\s+hundred(?:\s+and)?\s+(\d{1,2})\b/g,
+      (_, hundreds, units) => hundreds + units.padStart(2, '0'))
+    .replace(/\b\d(?:[\s-]+\d\b){2,4}/g, digits => digits.replace(/\D/g, ''))
+    .replace(/\b(\d{1,2})\s+(\d{1,2})\b/g, (match, left, right) =>
+      left.length + right.length >= 3 ? left + right : match)
+    .replace(/\b(?:rs\.?|inr|₹)\s*[\d,]+|₹\s*[\d,]+|[\d,]+\s*(?:rupees?|inr|ml|grams?|days?|hours?)\b/g, ' ');
+  const ids = new Set<string>();
+  for (const match of text.matchAll(/\b(?:(?:order|o[ -]?r[ -]?d)[\s_-]*)?(\d{3,5})\b/g)) {
+    ids.add('ORD-' + match[1]);
   }
+  return [...ids];
+}
 
-  // Remove spaces between single digits (e.g., "1 0 1" -> "101")
-  text = text.replace(/(\d)\s+(\d)/g, '$1$2').replace(/(\d)\s+(\d)/g, '$1$2');
-
-  // Match pattern like "ord-101", "ord 101", "ord101", "order 101", "ord 104"
-  const ordMatch = text.match(/(?:ord|order)[\s\-_]*(\d{3,5})/i);
-  if (ordMatch) {
-    return `ORD-${ordMatch[1]}`;
-  }
-
-  // Match isolated 3 to 5-digit order number (e.g. "101", "102", "103", "104")
-  const digitMatch = text.match(/\b(10[1-9]|1[1-9]\d|[2-9]\d{2}|\d{4,5})\b/);
-  if (digitMatch) {
-    return `ORD-${digitMatch[1]}`;
-  }
-
-  return null;
+export function normalizeOrderId(input: string | null | undefined): string | null {
+  if (typeof input !== 'string') return null;
+  const ids = orderIdsInSpeech(input);
+  return ids.length === 1 ? ids[0] : null;
 }
 
 export function findOrdersByCustomerName(query: string): Order[] {
+  if (typeof query !== 'string') return [];
   const words: string[] = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   if (!words.length) return [];
-  return getAllOrders().filter(order => {
-    const name = order.customerName.toLowerCase();
-    return name === query.trim().toLowerCase() || words.includes(name.split(' ')[0]);
+  const orders = getAllOrders();
+  const phrase = ' ' + words.join(' ') + ' ';
+  const fullNames = orders.filter(order => {
+    const name = order.customerName.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ');
+    return name && phrase.includes(' ' + name + ' ');
   });
+  if (fullNames.length) return fullNames;
+  return orders.filter(order => words.includes(order.customerName.toLowerCase().split(' ')[0]));
 }
 
 /**
@@ -113,8 +112,11 @@ export function findOrdersByCustomerName(query: string): Order[] {
  */
 export function getOrderDetails(orderIdRaw: string) {
   const store = getStore();
-  const canonicalId = normalizeOrderId(orderIdRaw);
-
+  const ids = typeof orderIdRaw === 'string' ? orderIdsInSpeech(orderIdRaw) : [];
+  if (ids.length > 1) {
+    return { found: false, error: 'MULTIPLE_ORDERS', orderIds: ids, message: 'Please choose one order number.' };
+  }
+  const canonicalId = ids[0] ?? null;
   const matches = canonicalId ? [] : findOrdersByCustomerName(orderIdRaw || '');
   if (matches.length > 1) {
     return {
@@ -176,6 +178,7 @@ export function cancelOrder(orderIdRaw: string) {
   if (order.status === 'Processing') {
     order.status = 'Cancelled';
     order.canCancel = false;
+    order.policyNotes = 'Cancelled before dispatch. No delivery will be made.';
     order.notes = `Cancelled by customer via voice agent on ${new Date().toLocaleTimeString('en-IN')}`;
     order.updatedAt = new Date().toISOString();
 
@@ -231,21 +234,43 @@ export function createOrder(data: {
   notes?: string;
 }): { success: boolean; order?: Order; error?: string; message?: string } {
   const store = getStore();
-  let orderId = data.orderId ? normalizeOrderId(data.orderId) : null;
+  if (!data || typeof data.customerName !== 'string' || !data.customerName.trim() ||
+      typeof data.product !== 'string' || !data.product.trim() ||
+      !Number.isFinite(Number(data.value)) || Number(data.value) <= 0 ||
+      !['Processing', 'Out for Delivery', 'Shipped', 'Delivered', 'Cancelled'].includes(data.status ?? 'Processing')) {
+    return { success: false, error: 'INVALID_ORDER', message: 'Enter a customer, product, positive price and valid order status.' };
+  }
+  if (data.status === 'Delivered' && data.daysSinceDelivery !== undefined &&
+      (!Number.isInteger(data.daysSinceDelivery) || data.daysSinceDelivery < 0)) {
+    return { success: false, error: 'INVALID_DELIVERY_AGE', message: 'Days since delivery must be a non-negative whole number.' };
+  }
 
-  // Auto-generate next order ID if not specified or invalid
-  if (!orderId) {
+  let orderId: string;
+  if (data.orderId !== undefined) {
+    const match = typeof data.orderId === 'string' && data.orderId.trim().match(/^(?:ord[- ]?)?(\d{3,5})$/i);
+    if (!match) return { success: false, error: 'INVALID_ORDER_ID', message: 'Enter an order ID like ORD-105.' };
+    orderId = 'ORD-' + match[1];
+    if (store[orderId]) {
+      return { success: false, error: 'DUPLICATE_ORDER', message: orderId + ' already exists. Choose another ID.' };
+    }
+  } else {
     const existingNums = Object.keys(store)
       .map(id => parseInt(id.replace(/\D/g, ''), 10))
       .filter(n => !isNaN(n));
-    const nextNum = existingNums.length > 0 ? Math.max(...existingNums) + 1 : 104;
-    orderId = `ORD-${nextNum}`;
+    let nextNum = Math.max(103, ...existingNums) + 1;
+    if (nextNum > 99999) {
+      nextNum = 104;
+      while (store['ORD-' + nextNum]) nextNum++;
+      if (nextNum > 99999) return { success: false, error: 'ID_LIMIT', message: 'All automatic IDs are in use.' };
+    }
+    orderId = 'ORD-' + nextNum;
   }
 
   const status = data.status || 'Processing';
   const canCancel = status === 'Processing';
-  const daysSince = data.daysSinceDelivery !== undefined ? Number(data.daysSinceDelivery) : (status === 'Delivered' ? 3 : undefined);
-  const canReturn = status === 'Delivered' && (daysSince !== undefined ? daysSince <= 7 : true);
+  const daysSince = data.daysSinceDelivery ?? 3;
+  const canReturn = status === 'Delivered' && daysSince <= 7;
+  const deliveredDate = daysSince === 0 ? 'today' : daysSince + (daysSince === 1 ? ' day ago' : ' days ago');
 
   let policyNotes = '';
   if (status === 'Processing') {
@@ -253,10 +278,10 @@ export function createOrder(data: {
   } else if (status === 'Out for Delivery' || status === 'Shipped') {
     policyNotes = `Dispatched with ${data.carrier || 'courier'}. Policy strictly forbids cancellation once dispatched. If customer refuses, advise doorstep delivery refusal.`;
   } else if (status === 'Delivered') {
-    if (daysSince !== undefined && daysSince > 7) {
+    if (!canReturn) {
       policyNotes = `Delivered ${daysSince} days ago. Aura policy requires returns within 7 days for unopened products. Return request must be politely declined.`;
     } else {
-      policyNotes = `Delivered ${daysSince || 1} day(s) ago. Within 7-day return window for unopened products.`;
+      policyNotes = `Delivered ${deliveredDate}. Within 7-day return window for unopened products.`;
     }
   } else if (status === 'Cancelled') {
     policyNotes = 'Order has been cancelled. No dispatch or fulfillment will take place.';
@@ -266,12 +291,12 @@ export function createOrder(data: {
     orderId,
     customerName: data.customerName?.trim() || 'Valued Customer',
     product: data.product?.trim() || 'Aura Organic Botanical Blend',
-    value: Number(data.value) || 699,
+    value: Number(data.value),
     status,
     carrier: data.carrier || (status === 'Processing' ? 'Unassigned (Warehouse)' : 'BlueDart'),
     trackingNumber: data.trackingNumber || (status !== 'Processing' && status !== 'Cancelled' ? `BD-${Math.floor(100000 + Math.random() * 900000)}` : undefined),
     estimatedDelivery: data.estimatedDelivery || (status === 'Out for Delivery' ? 'Expected by 6 PM today' : (status === 'Shipped' ? 'Expected in 2 business days' : undefined)),
-    deliveredDate: status === 'Delivered' ? (data.deliveredDate || `${daysSince || 3} days ago`) : undefined,
+    deliveredDate: status === 'Delivered' ? (data.deliveredDate || deliveredDate) : undefined,
     daysSinceDelivery: status === 'Delivered' ? daysSince : undefined,
     notes: data.notes || `${data.carrier || 'Warehouse'} — Status: ${status}`,
     canCancel,

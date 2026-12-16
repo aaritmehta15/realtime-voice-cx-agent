@@ -1,6 +1,6 @@
 // Integration Test for Serverless API Route Handlers
 import { SEED_CUSTOMERS } from '../lib/customerAccounts.ts';
-import { GET as getOrders } from '../app/api/orders/route.ts';
+import { GET as getOrders, POST as postOrders } from '../app/api/orders/route.ts';
 import { POST as postChat } from '../app/api/chat/route.ts';
 import { POST as postSummary } from '../app/api/summary/route.ts';
 
@@ -23,7 +23,13 @@ function assert(condition, message) {
 async function runTests() {
   // 1. Test GET /api/orders
   console.log('📦 Testing /api/orders:');
-  const getReq = new Request('http://localhost:3000/api/orders?reset=true');
+  async function orderRequest(body) {
+    return postOrders(new Request('http://localhost:3000/api/orders', {
+      method: 'POST', body: JSON.stringify(body)
+    }));
+  }
+  await orderRequest({ action: 'reset' });
+  const getReq = new Request('http://localhost:3000/api/orders');
   const getRes = await getOrders(getReq);
   const getData = await getRes.json();
   assert(getData.success === true, 'GET /api/orders returned success');
@@ -98,6 +104,22 @@ async function runTests() {
   const negative = await ask("Don't cancel order 103");
   assert(!negative.toolCalls.length, 'Negated request leaves the order alone');
 
+  const fee = await ask('Is there a fee to cancel order 103?');
+  assert(fee.message.includes('fee') && !fee.toolCalls.length, 'A question about cost cannot cancel an order');
+  const reported = await ask('I was told to cancel order 103');
+  assert(reported.toolCalls[0]?.result.status === 'Processing', 'Reported speech leaves the order processing');
+  const multiple = await ask('one zero three or one zero two', clarification.message);
+  assert(!multiple.toolCalls.length, 'Multiple spoken choices require clarification');
+  const followUp = await ask('Can I cancel it?', faceWash.message);
+  assert(followUp.toolCalls[0]?.result.orderId === 'ORD-103', 'A follow-up uses the single order being discussed');
+  const premature = await ask('Can I return order 103?');
+  assert(premature.message.includes('require a delivered order'), 'Processing orders cannot be returned');
+  const shipping = await ask('How much is delivery for 499 rupees?');
+  assert(shipping.message.includes('free shipping') && !shipping.toolCalls.length, 'Free delivery starts at 499');
+  const stale = await ask('What is the status of my refund on order 102?');
+  assert(stale.message.includes('payment updates'), 'Refund status is distinct from return eligibility');
+  const missing = await ask('Track order 999');
+
   // 6. Test POST /api/chat - Successful Cancel on ORD-103 (Processing)
   const chatCancel103Req = new Request('http://localhost:3000/api/chat', {
     method: 'POST',
@@ -107,6 +129,18 @@ async function runTests() {
   const chatCancel103Data = await chatCancel103Res.json();
   assert(chatCancel103Data.success === true, 'Cancel on ORD-103 executed');
   assert(chatCancel103Data.message.toLowerCase().includes('cancelled'), 'Cancellation confirmation in message');
+
+  const duplicate = await orderRequest({ action: 'create', orderData: getData.orders[2] });
+  assert(duplicate.status === 409, 'Duplicate IDs cannot overwrite a cancelled order');
+  const after = await (await getOrders(new Request('http://localhost/api/orders?reset=true'))).json();
+  assert(after.orders[2].status === 'Cancelled' && !after.orders[2].policyNotes.includes('eligible'), 'Reading orders cannot reset a cancellation');
+  const delivery = { ...getData.orders[1], orderId: 'ORD-104', deliveredDate: undefined, daysSinceDelivery: 0 };
+  const today = await (await orderRequest({ action: 'create', orderData: delivery })).json();
+  assert(today.result.order.deliveredDate === 'today', 'Zero days since delivery means today');
+  const opened = await ask('Can I return my opened order 104?');
+  assert(opened.message.includes('ineligible'), 'Opened products are excluded within the return window');
+  const malformed = await orderRequest({ action: 'create', orderData: { ...delivery, orderId: 'invalid' } });
+  assert(malformed.status === 400, 'Malformed IDs cannot silently create a new order');
 
   // 7. Test POST /api/summary - Structured JSON Generation
   console.log('\n📊 Testing /api/summary:');
@@ -126,7 +160,27 @@ async function runTests() {
   assert(summaryData.summary.resolution_status === 'RESOLVED', 'Resolution status is RESOLVED');
   assert(typeof summaryData.summary.call_summary === 'string' && summaryData.summary.call_summary.length > 10, 'Executive summary generated');
 
-  console.log(`\n🎉 SUMMARY: ${passedTests}/${totalTests} API TESTS PASSED WITH 100% SUCCESS!\n`);
+  async function summarize(question, answer) {
+    const response = await postSummary(new Request('http://localhost/api/summary', {
+      method: 'POST',
+      body: JSON.stringify({ transcript: [
+        { speaker: 'customer', text: question },
+        { speaker: 'aria', text: answer.message, toolCalls: answer.toolCalls },
+        { speaker: 'customer', text: 'Thanks' },
+        { speaker: 'aria', text: 'You are welcome.' }
+      ], durationSeconds: 0 })
+    }));
+    return (await response.json()).summary;
+  }
+  const failedLookup = await summarize('Track order 999', missing);
+  assert(failedLookup.resolution_status === 'UNRESOLVED', 'A failed lookup is not a resolved call');
+  assert(failedLookup.duration_seconds === 0, 'Summary preserves zero seconds');
+  const cancelled = await summarize('Cancel the face wash', chatCancel103Data);
+  assert(cancelled.order_id === 'ORD-103' && cancelled.resolution_status === 'RESOLVED', 'Preserve confirmed cancellation after thanks');
+  const rejected = await summarize('Return 104', opened);
+  assert(rejected.resolution_status === 'DENIED_POLICY_LIMITATION', 'Summarize a denial for a newly created order');
+
+  console.log(`\n🎉 SUMMARY: ${passedTests}/${totalTests} API TESTS PASSED\n`);
 }
 
 runTests().catch(err => {

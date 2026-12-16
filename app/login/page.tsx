@@ -5,12 +5,9 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Sparkles,
-  Lock,
   Mail,
   User,
   Phone,
-  Eye,
-  EyeOff,
   CheckCircle2,
   Package,
   ArrowRight,
@@ -35,7 +32,8 @@ import { OrderStatus } from '@/lib/types';
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectTarget = searchParams.get('redirect') || '/';
+  const requestedPath = searchParams.get('redirect') || '/';
+  const redirectTarget = ['/', '/orders', '/analytics', '/policies', '/architecture'].includes(requestedPath) ? requestedPath : '/';
 
   // Tabs: 'signin' | 'signup'
   const [tab, setTab] = useState<'signin' | 'signup'>('signin');
@@ -45,8 +43,6 @@ function LoginContent() {
 
   // Sign In form fields
   const [loginIdentifier, setLoginIdentifier] = useState('');
-  const [loginPassword, setLoginPassword] = useState('demo123');
-  const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [loginSuccess, setLoginSuccess] = useState('');
 
@@ -54,7 +50,7 @@ function LoginContent() {
   const [signupName, setSignupName] = useState('');
   const [signupEmail, setSignupEmail] = useState('');
   const [signupPhone, setSignupPhone] = useState('+91 ');
-  const [signupPassword, setSignupPassword] = useState('');
+  const [saving, setSaving] = useState(false);
   const [attachOrder, setAttachOrder] = useState(true);
   const [selectedProduct, setSelectedProduct] = useState(AURA_PRODUCT_CATALOG[0].name);
   const [selectedStatus, setSelectedStatus] = useState<OrderStatus>('Processing');
@@ -115,7 +111,7 @@ function LoginContent() {
   };
 
   // Handle Signup Submit
-  const handleSignupSubmit = (e: React.FormEvent) => {
+  const handleSignupSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSignupError('');
 
@@ -128,8 +124,10 @@ function LoginContent() {
       return;
     }
 
+    if (saving) return;
+    setSaving(true);
     try {
-      const newAcc = createCustomerAccount({
+      const newAcc = await createCustomerAccount({
         name: signupName.trim(),
         email: signupEmail.trim(),
         phone: signupPhone.trim(),
@@ -144,6 +142,7 @@ function LoginContent() {
         router.push(redirectTarget);
       }, 800);
     } catch (err: any) {
+      setSaving(false);
       setSignupError(err?.message || 'Failed to create account.');
     }
   };
@@ -185,7 +184,7 @@ function LoginContent() {
           marginTop: '8px',
           lineHeight: 1.5
         }}>
-          Sign in to access your orders, track shipments, and receive personalized voice consultations with Aria.
+          Choose a demo profile or create one on this browser. Use sample details for orders on the shared dashboard.
         </p>
       </div>
 
@@ -356,52 +355,6 @@ function LoginContent() {
                     }}
                   />
                   <Mail size={16} color="var(--text-muted)" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '16px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                  <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                    Password
-                  </label>
-                  <span style={{ fontSize: '11px', color: 'var(--brand-light)', cursor: 'pointer' }}>
-                    Forgot password?
-                  </span>
-                </div>
-                <div style={{ position: 'relative' }}>
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder="••••••••"
-                    style={{
-                      width: '100%',
-                      padding: '10px 38px 10px 38px',
-                      borderRadius: 'var(--radius-sm)',
-                      background: 'var(--bg-inset)',
-                      border: '1px solid var(--border-default)',
-                      color: '#FFFFFF',
-                      fontSize: '13px'
-                    }}
-                  />
-                  <Lock size={16} color="var(--text-muted)" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    style={{
-                      position: 'absolute',
-                      right: '12px',
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      background: 'transparent',
-                      border: 'none',
-                      color: 'var(--text-muted)',
-                      cursor: 'pointer',
-                      padding: 0
-                    }}
-                  >
-                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
                 </div>
               </div>
 
@@ -607,27 +560,6 @@ function LoginContent() {
 
             </div>
 
-            <div style={{ marginBottom: '16px' }}>
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                Set Password
-              </label>
-              <input
-                type="password"
-                value={signupPassword}
-                onChange={(e) => setSignupPassword(e.target.value)}
-                placeholder="Create a password (min. 6 characters)"
-                style={{
-                  width: '100%',
-                  padding: '9px 12px',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--bg-inset)',
-                  border: '1px solid var(--border-default)',
-                  color: '#FFFFFF',
-                  fontSize: '13px'
-                }}
-              />
-            </div>
-
             {/* Attach Order Option */}
             <div style={{
               padding: '14px',
@@ -730,10 +662,11 @@ function LoginContent() {
 
             <button
               type="submit"
+              disabled={saving}
               className="btn btn-primary"
               style={{ width: '100%', padding: '12px', fontSize: '14px', justifyContent: 'center' }}
             >
-              <span>Create Account & Continue</span>
+              <span>{saving ? 'Creating profile…' : 'Create Account & Continue'}</span>
               <ArrowRight size={15} />
             </button>
           </form>
@@ -753,12 +686,12 @@ function LoginContent() {
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
           <ShieldCheck size={14} color="#10B981" />
-          <span>SSL 256-bit Encrypted</span>
+          <span>Browser demo</span>
         </div>
         <span>•</span>
         <span>7-Day Return Policy</span>
         <span>•</span>
-        <span>Free Shipping over ₹499</span>
+        <span>Free Shipping from ₹499</span>
       </div>
     </div>
   );

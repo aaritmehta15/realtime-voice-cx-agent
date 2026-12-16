@@ -115,14 +115,14 @@ export function addTelemetryRecord(params: {
   transcript: CallTranscriptTurn[];
   summary: StructuredCallSummary;
 }): CallTelemetryRecord {
-  const id = `call-live-${Date.now().toString().slice(-4)}`;
+  const id = 'call-live-' + crypto.randomUUID();
   const now = new Date();
 
   const record: CallTelemetryRecord = {
     id,
     timestamp: now.toISOString(),
-    timeFormatted: 'Just now • ' + now.toLocaleTimeString('en-IN'),
-    durationSeconds: params.durationSeconds || Math.max(12, params.transcript.length * 4),
+    timeFormatted: now.toLocaleString('en-IN'),
+    durationSeconds: params.durationSeconds,
     customerName: params.customerName || 'Valued Customer',
     transcript: params.transcript,
     summary: params.summary,
@@ -159,30 +159,26 @@ export function resetTelemetryStorage(): void {
  */
 export function computeTelemetryKPIs(records: CallTelemetryRecord[]) {
   const total = records.length;
-  if (total === 0) {
-    return {
-      totalCalls: 0,
-      resolutionRate: '100%',
-      avgDuration: '0s',
-      policyAdherence: '100%',
-      avgLatencyMs: 780
-    };
-  }
+  const latencies = records.flatMap(record => record.transcript ?? [])
+    .flatMap(turn => turn.replyLatencyMs === undefined ? [] : [turn.replyLatencyMs]);
+  const avgLatencyMs = latencies.length
+    ? Math.round(latencies.reduce((sum, ms) => sum + ms, 0) / latencies.length)
+    : null;
 
   const resolvedCount = records.filter(
     r => r.summary.resolution_status === 'RESOLVED' || r.summary.resolution_status === 'DENIED_POLICY_LIMITATION' || r.summary.resolution_status === 'INFO_PROVIDED'
   ).length;
 
-  const resolutionRate = `${Math.round((resolvedCount / total) * 100)}%`;
+  const resolutionRate = total ? `${Math.round((resolvedCount / total) * 100)}%` : '—';
 
-  const totalDuration = records.reduce((acc, r) => acc + (r.durationSeconds || 30), 0);
-  const avgDuration = `${Math.round(totalDuration / total)}s`;
+  const totalDuration = records.reduce((acc, r) => acc + (r.durationSeconds ?? 0), 0);
+  const avgDuration = total ? `${Math.round(totalDuration / total)}s` : '—';
 
   return {
     totalCalls: total,
     resolutionRate,
     avgDuration,
-    policyAdherence: '100%',
-    avgLatencyMs: 780
+    policyDenials: records.filter(record => record.summary.resolution_status === 'DENIED_POLICY_LIMITATION').length,
+    avgLatencyMs
   };
 }

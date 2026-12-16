@@ -25,7 +25,7 @@ export const BRAND_POLICIES: BrandPolicy[] = [
     id: 'shipping',
     category: 'shipping',
     title: 'Shipping & Delivery Policy',
-    summary: 'Free delivery on orders above ₹499. Below ₹499 has a ₹50 shipping fee. Delivery in 3–5 business days.',
+    summary: 'Free delivery on orders of ₹499 or more. Below ₹499 has a ₹50 shipping fee. Delivery in 3–5 business days.',
     details: [
       'Free shipping applies to all orders with total value ₹499 or higher.',
       'Orders below ₹499 incur a flat ₹50 shipping and handling fee.',

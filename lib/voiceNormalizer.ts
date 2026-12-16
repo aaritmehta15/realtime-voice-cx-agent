@@ -30,7 +30,7 @@ export function normalizeTextForVoice(input: string): string {
   text = text.replace(/\bINR\s*(\d[\d,]*)/gi, '$1 Rupees');
 
   // 6. Order ID phonetic spacing: ORD-101 -> Order O-R-D 101 (supports 3-5 digits)
-  text = text.replace(/\bORD-(\d{3,5})\b/gi, 'Order O-R-D $1');
+  text = text.replace(/\b(?:order\s+)?ORD-(\d{3,5})\b/gi, 'Order O-R-D $1');
 
   // 7. Expand telecom / payment acronyms for clear voice
   text = text.replace(/\bCOD\b/g, 'Cash on Delivery');

@@ -38,10 +38,14 @@ export default function AnalyticsPage() {
     };
 
     window.addEventListener('aura:telemetry-updated', handleUpdate);
-    return () => window.removeEventListener('aura:telemetry-updated', handleUpdate);
+    window.addEventListener('storage', handleUpdate);
+    return () => {
+      window.removeEventListener('aura:telemetry-updated', handleUpdate);
+      window.removeEventListener('storage', handleUpdate);
+    };
   }, []);
 
-  const kpis = computeTelemetryKPIs(records);
+  const kpis = computeTelemetryKPIs(records.filter(record => record.isLive));
 
   const handleCopy = (id: string, obj: any) => {
     navigator.clipboard.writeText(JSON.stringify(obj, null, 2));
@@ -146,7 +150,7 @@ export default function AnalyticsPage() {
             {kpis.resolutionRate}
           </div>
           <div style={{ fontSize: '12px', color: '#34D399', marginTop: '4px' }}>
-            ↑ 4.2% above D2C benchmark
+            Includes policy decisions and answered questions
           </div>
         </div>
 
@@ -156,30 +160,30 @@ export default function AnalyticsPage() {
             <span>Average Turn Latency</span>
           </div>
           <div style={{ fontSize: '32px', fontWeight: 800, color: 'var(--gold-light)', fontFamily: 'var(--font-display)' }}>
-            {kpis.avgLatencyMs}ms
+            {kpis.avgLatencyMs === null ? '—' : `${kpis.avgLatencyMs} ms`}
           </div>
           <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
-            Sub-second conversational loop
+            Final transcript to audio start
           </div>
         </div>
 
         <div className="enterprise-card" style={{ padding: '20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-muted)', fontSize: '12px', marginBottom: '8px' }}>
             <ShieldCheck size={16} color="#60A5FA" />
-            <span>Policy Adherence</span>
+            <span>Policy Denials</span>
           </div>
           <div style={{ fontSize: '32px', fontWeight: 800, color: '#93C5FD', fontFamily: 'var(--font-display)' }}>
-            {kpis.policyAdherence}
+            {kpis.policyDenials}
           </div>
           <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
-            Deterministic code validation
+            Requests declined under policy
           </div>
         </div>
 
         <div className="enterprise-card" style={{ padding: '20px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-muted)', fontSize: '12px', marginBottom: '8px' }}>
             <PhoneCall size={16} color="#A78BFA" />
-            <span>Total Calls Logged</span>
+            <span>Live Calls Logged</span>
           </div>
           <div style={{ fontSize: '32px', fontWeight: 800, color: '#FFFFFF', fontFamily: 'var(--font-display)' }}>
             {kpis.totalCalls}
@@ -277,7 +281,7 @@ export default function AnalyticsPage() {
                     </span>
 
                     <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                      {log.timeFormatted} ({log.durationSeconds}s)
+                      {log.isLive ? new Date(log.timestamp).toLocaleString('en-IN') : log.timeFormatted} ({log.durationSeconds}s)
                     </span>
 
                     <button

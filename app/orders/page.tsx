@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Package,
   ArrowLeft,
@@ -48,12 +48,22 @@ export default function OrdersPage() {
   const [formDaysSinceDelivery, setFormDaysSinceDelivery] = useState<number>(3);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const requestVersion = useRef(0);
+  const mutating = useRef(false);
+
   const fetchOrders = async (reset = false) => {
+    if (mutating.current) return;
+    const version = ++requestVersion.current;
+    mutating.current = reset;
     setLoading(true);
     try {
-      const url = reset ? '/api/orders?reset=true' : '/api/orders';
-      const res = await fetch(url);
+      const res = await fetch('/api/orders', reset ? {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'reset' })
+      } : {});
       const data = await res.json();
+      if (version !== requestVersion.current) return;
       if (data.orders) {
         setOrders(data.orders);
         if (reset) {
@@ -64,7 +74,8 @@ export default function OrdersPage() {
     } catch (e) {
       console.error('Error fetching orders:', e);
     } finally {
-      setLoading(false);
+      if (reset) mutating.current = false;
+      if (version === requestVersion.current) setLoading(false);
     }
   };
 
@@ -73,10 +84,16 @@ export default function OrdersPage() {
     const interval = setInterval(() => {
       fetchOrders();
     }, 5000);
-    return () => clearInterval(interval);
+    return () => {
+      requestVersion.current++;
+      clearInterval(interval);
+    };
   }, []);
 
   const handleCancelClick = async (orderId: string) => {
+    if (mutating.current) return;
+    mutating.current = true;
+    requestVersion.current++;
     try {
       const res = await fetch('/api/orders', {
         method: 'POST',
@@ -93,11 +110,18 @@ export default function OrdersPage() {
       }
     } catch (e) {
       console.error('Error cancelling order:', e);
+      setActionMessage('Could not confirm the cancellation. Refresh to check the order.');
+    } finally {
+      mutating.current = false;
+      setLoading(false);
     }
   };
 
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (mutating.current) return;
+    mutating.current = true;
+    requestVersion.current++;
     setIsSubmitting(true);
 
     const chosenProduct = customProduct.trim() ? customProduct.trim() : formProduct;
@@ -110,7 +134,6 @@ export default function OrdersPage() {
       status: formStatus,
       carrier: formStatus === 'Processing' ? 'Unassigned (Warehouse)' : formCarrier,
       estimatedDelivery: formStatus === 'Out for Delivery' || formStatus === 'Shipped' ? formDeliveryETA : undefined,
-      deliveredDate: formStatus === 'Delivered' ? `${formDaysSinceDelivery} days ago` : undefined,
       daysSinceDelivery: formStatus === 'Delivered' ? formDaysSinceDelivery : undefined,
     };
 
@@ -134,6 +157,8 @@ export default function OrdersPage() {
       console.error('Create order error:', err);
       alert('Error connecting to order database');
     } finally {
+      mutating.current = false;
+      setLoading(false);
       setIsSubmitting(false);
     }
   };
@@ -235,7 +260,9 @@ export default function OrdersPage() {
 
           <button
             type="button"
-            onClick={() => fetchOrders(true)}
+            onClick={() => {
+              if (confirm('Replace all demo orders with the three original orders?')) void fetchOrders(true);
+            }}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -592,6 +619,7 @@ export default function OrdersPage() {
                   <input
                     type="text"
                     placeholder="e.g. ORD-105"
+                    required
                     value={formOrderId}
                     onChange={(e) => setFormOrderId(e.target.value)}
                     style={{
@@ -745,7 +773,7 @@ export default function OrdersPage() {
                   type="range"
                   min={199}
                   max={3500}
-                  step={50}
+                  step={1}
                   value={formValue}
                   onChange={(e) => setFormValue(Number(e.target.value))}
                   style={{
@@ -772,7 +800,7 @@ export default function OrdersPage() {
                       fontWeight: 600
                     }}>
                       <CheckCircle2 size={12} />
-                      <span>Free Delivery Applied (&gt; ₹499)</span>
+                      <span>Free Delivery Applied (₹499 and above)</span>
                     </span>
                   ) : (
                     <span style={{
@@ -927,7 +955,7 @@ export default function OrdersPage() {
                       </div>
                       <input
                         type="range"
-                        min={1}
+                        min={0}
                         max={21}
                         value={formDaysSinceDelivery}
                         onChange={(e) => setFormDaysSinceDelivery(Number(e.target.value))}

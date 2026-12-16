@@ -34,6 +34,12 @@ assert(normalizeOrderId('can you check 101 please') === 'ORD-101', 'Embedded dig
 assert(normalizeOrderId('o r d 101') === 'ORD-101', 'Letter-spaced "o r d 101"');
 assert(normalizeOrderId('invalid-string') === null, 'Gibberish returns null');
 
+assert(normalizeOrderId('order one hundred and three') === 'ORD-103', 'Recognize hundreds in order numbers');
+assert(normalizeOrderId('order one oh two') === 'ORD-102', 'Recognize oh as a spoken zero');
+assert(normalizeOrderId('order 103 102') === null, 'Never merge distinct order IDs');
+assert(normalizeOrderId('499 rupees') === null, 'Prices are not order IDs');
+assert(normalizeTextForVoice('Order ORD-101') === 'Order O-R-D 101', 'Avoid speaking order twice');
+
 // 2. ORDER LOOKUP TESTS
 console.log('\n📦 Group 2: Order Lookup & Policy Detection');
 resetOrderDatabase();
@@ -143,6 +149,18 @@ assert(kumkumadi && kumkumadi.ingredients.includes('Kashmiri Saffron'), 'Kumkuma
 // 7. CUSTOMER ACCOUNT & GREETINGS
 console.log('\n🎙️ Group 7: Customer Account & Personalized Greetings');
 import { getCustomerPersonalizedGreeting, SEED_CUSTOMERS } from '../lib/customerAccounts.ts';
+import { loginCustomer } from '../lib/customerAccounts.ts';
+assert(loginCustomer('9820144321')?.id === 'cust-101', 'Login accepts the displayed local phone format');
+assert(loginCustomer('91') === null, 'A country code cannot sign in as a guest');
+import { computeTelemetryKPIs } from '../lib/telemetryStore.ts';
+const measured = computeTelemetryKPIs([{
+  transcript: [{ replyLatencyMs: 150 }, { replyLatencyMs: 250 }, {}],
+  summary: { resolution_status: 'UNRESOLVED' },
+  durationSeconds: 0
+}]);
+assert(measured.avgLatencyMs === 200 && measured.avgDuration === '0s', 'Use measured turns and preserve zero duration');
+assert(computeTelemetryKPIs([]).avgLatencyMs === null, 'Do not invent latency before playback');
+
 const priyaGreeting = getCustomerPersonalizedGreeting(SEED_CUSTOMERS[0]);
 assert(priyaGreeting.includes('Namaste Priya'), 'Greeting addresses Priya by first name');
 assert(SEED_CUSTOMERS[0].orderIds.join() === priyaOrders.map(order => order.orderId).join(), 'Demo profile links every order');
@@ -152,5 +170,5 @@ assert(!priyaGreeting.includes('out for delivery'), 'Greeting does not assume a 
 const guestGreeting = getCustomerPersonalizedGreeting(SEED_CUSTOMERS.find(account => account.id === 'guest'));
 assert(guestGreeting.includes('I am Aria from Aura Skincare'), 'Guest greeting provides friendly brand welcome');
 
-console.log(`\n🎉 SUMMARY: ${passedTests}/${totalTests} TESTS PASSED WITH 100% SUCCESS!\n`);
+console.log(`\n🎉 SUMMARY: ${passedTests}/${totalTests} TESTS PASSED\n`);
 

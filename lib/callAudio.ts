@@ -102,7 +102,10 @@ export class PlaybackHistory {
 }
 
 export async function fetchSpeech(text: string, signal: AbortSignal) {
-  const response = await fetch(`/api/tts?text=${encodeURIComponent(text)}`, {
+  const response = await fetch('/api/tts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
     signal: AbortSignal.any([signal, AbortSignal.timeout(4800)])
   });
   if (!response.ok) throw new Error('Speech request failed');
@@ -135,6 +138,8 @@ export function listenToCaller(
   let closed = false;
   let restart: number | undefined;
   let microphone: MediaStreamTrack | undefined;
+  let confirmed = '';
+  let networkFailures = 0;
 
   function releaseMicrophone() {
     microphone?.stop();
@@ -155,16 +160,22 @@ export function listenToCaller(
       const result = event.results[index];
       (result.isFinal ? final : interim).push(result[0].transcript);
     }
-    if (final.length) {
-      onResult(final.join(' ').trim(), true);
-    } else if (interim.length) {
-      onResult(interim.join(' ').trim(), false);
+    networkFailures = 0;
+    // One event can finalize the start of a sentence while the rest is
+    // still provisional. Never act on that prefix in isolation.
+    confirmed = [confirmed, ...final].join(' ').trim();
+    if (interim.length) {
+      onResult([confirmed, ...interim].join(' ').trim(), false);
+    } else if (confirmed) {
+      onResult(confirmed, true);
+      confirmed = '';
     }
   };
   recognition.onerror = (event: { error: string }) => {
     if (closed || event.error === 'no-speech' || event.error === 'aborted') return;
     onAvailable(false);
-    if (event.error !== 'network') {
+    if (event.error === 'network') networkFailures++;
+    if (event.error !== 'network' || networkFailures >= 4) {
       closed = true;
       releaseMicrophone();
     }
@@ -185,7 +196,8 @@ export function listenToCaller(
     }
   }
   recognition.onend = () => {
-    if (!closed) restart = window.setTimeout(start, 250);
+    confirmed = '';
+    if (!closed) restart = window.setTimeout(start, 250 * 2 ** networkFailures);
   };
   async function openMicrophone() {
     if (navigator.mediaDevices?.getUserMedia) {

@@ -33,6 +33,8 @@ export interface CallTranscriptTurn {
   speaker: 'customer' | 'aria';
   text: string;
   timestamp: string;
+  failed?: boolean;
+  replyLatencyMs?: number;
   toolCalls?: {
     toolName: string;
     params: Record<string, any>;

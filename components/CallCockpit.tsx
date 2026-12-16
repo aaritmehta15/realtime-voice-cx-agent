@@ -6,7 +6,7 @@ import AudioVisualizer from './AudioVisualizer';
 import TranscriptStream from './TranscriptStream';
 import SampleInquiries from './SampleInquiries';
 import PostCallModal from './PostCallModal';
-import { CallTranscriptTurn, StructuredCallSummary } from '@/lib/types';
+import { CallTranscriptTurn, Order, StructuredCallSummary } from '@/lib/types';
 import {
   ExtendedCustomerAccount,
   getActiveCustomer,
@@ -29,6 +29,9 @@ export default function CallCockpit() {
   const [audioUnavailable, setAudioUnavailable] = useState(false);
   const [activeCustomer, setActiveCustomer] = useState(getActiveCustomer);
 
+  const [orders, setOrders] = useState<Order[]>([]);
+  const orderRevision = useRef(0);
+  const startedAt = useRef(0);
   const session = useRef(0);
   const caller = useRef<ExtendedCustomerAccount>(activeCustomer);
   const transcriptRef = useRef<CallTranscriptTurn[]>([]);
@@ -38,6 +41,26 @@ export default function CallCockpit() {
   const turn = useRef<AbortController | null>(null);
   const playback = useRef(new PlaybackHistory());
   const greeting = useRef<{ text: string; audio: Promise<ArrayBuffer | null> } | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadOrders() {
+      const revision = ++orderRevision.current;
+      try {
+        const response = await fetch('/api/orders', { signal: controller.signal });
+        const data = await response.json();
+        if (revision === orderRevision.current && data.success) setOrders(data.orders);
+      } catch {
+        // Sample prompts are also available while the orders API is offline.
+      }
+    }
+    void loadOrders();
+    window.addEventListener('focus', loadOrders);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', loadOrders);
+    };
+  }, []);
 
   useEffect(() => {
     const handleCustomerChange = () => setActiveCustomer(getActiveCustomer());
@@ -58,9 +81,13 @@ export default function CallCockpit() {
 
   useEffect(() => {
     if (!isCallActive) return;
-    const timer = window.setInterval(() => setDuration(d => d + 1), 1000);
+    const timer = window.setInterval(() => setDuration(elapsedSeconds()), 1000);
     return () => window.clearInterval(timer);
   }, [isCallActive]);
+
+  function elapsedSeconds() {
+    return Math.floor((performance.now() - startedAt.current) / 1000);
+  }
 
   function interrupt() {
     turn.current?.abort();
@@ -82,21 +109,22 @@ export default function CallCockpit() {
     disconnect();
   }, []);
 
-  function appendTurn(speaker: CallTranscriptTurn['speaker'], text: string, toolCalls?: CallTranscriptTurn['toolCalls']) {
+  function appendTurn(speaker: CallTranscriptTurn['speaker'], text: string, toolCalls?: CallTranscriptTurn['toolCalls'], failed?: boolean) {
     const entry = {
       id: 'turn-' + transcriptRef.current.length,
       speaker,
       text,
       timestamp: new Date().toLocaleTimeString('en-IN'),
-      toolCalls
+      toolCalls,
+      failed
     };
     transcriptRef.current = [...transcriptRef.current, entry];
     setTranscript(transcriptRef.current);
   }
 
-  async function speak(text: string, signal: AbortSignal) {
+  async function speak(text: string, signal: AbortSignal, requestedAt?: number) {
     const finish = (failed = false) => {
-      if (signal.aborted) return;
+      if (turn.current?.signal !== signal) return;
       gain.current = null;
       playback.current.end();
       turn.current = null;
@@ -104,6 +132,15 @@ export default function CallCockpit() {
       setCallState('listening');
     };
     const started = () => {
+      if (turn.current?.signal !== signal) return;
+      if (requestedAt !== undefined) {
+        const replyLatencyMs = Math.round(performance.now() - requestedAt);
+        const entries = [...transcriptRef.current];
+        const last = entries.length - 1;
+        entries[last] = { ...entries[last], replyLatencyMs };
+        transcriptRef.current = entries;
+        setTranscript(entries);
+      }
       playback.current.start(text);
       setAudioUnavailable(false);
       setCallState('speaking');
@@ -148,7 +185,7 @@ export default function CallCockpit() {
       utterance.onend = () => finish();
       utterance.onerror = () => finish(true);
       signal.addEventListener('abort', () => synth.cancel(), { once: true });
-      started();
+      utterance.onstart = started;
       try {
         synth.speak(utterance);
       } catch {
@@ -159,6 +196,7 @@ export default function CallCockpit() {
 
   async function processUserUtterance(text: string) {
     interrupt();
+    const requestedAt = performance.now();
     const controller = new AbortController();
     turn.current = controller;
     const { signal } = controller;
@@ -171,24 +209,31 @@ export default function CallCockpit() {
     }));
 
     let reply: string;
+    let failed = false;
     let toolCalls: CallTranscriptTurn['toolCalls'];
     try {
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages, userMessage: text, customerProfile: caller.current }),
-        signal
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10000)])
       });
       const data = await response.json();
-      if (!data.message) throw new Error('Empty chat response');
+      if (signal.aborted) return;
+      if (Array.isArray(data.orders)) {
+        orderRevision.current++;
+        setOrders(data.orders);
+      }
+      if (!response.ok || !data.message) throw new Error('Empty chat response');
       reply = data.message;
       toolCalls = data.toolCalls;
     } catch {
+      failed = true;
       reply = 'I experienced a brief connection delay. Could you please repeat that?';
     }
     if (signal.aborted) return;
-    appendTurn('aria', reply, toolCalls);
-    void speak(reply, signal);
+    appendTurn('aria', reply, toolCalls, failed || undefined);
+    void speak(reply, signal, requestedAt);
   }
 
   function softenPlayback() {
@@ -215,6 +260,7 @@ export default function CallCockpit() {
 
   function handleStartCall(prompt?: string) {
     session.current++;
+    startedAt.current = performance.now();
     caller.current = activeCustomer;
     playback.current = new PlaybackHistory();
     transcriptRef.current = [];
@@ -254,6 +300,8 @@ export default function CallCockpit() {
   async function handleEndCall() {
     const call = session.current;
     const customerName = caller.current.name;
+    const durationSeconds = elapsedSeconds();
+    setDuration(durationSeconds);
     const snap = transcriptRef.current;
     disconnect();
     setIsCallActive(false);
@@ -265,11 +313,12 @@ export default function CallCockpit() {
       const response = await fetch('/api/summary', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ transcript: snap, durationSeconds: duration }),
+        body: JSON.stringify({ transcript: snap, durationSeconds }),
+        signal: AbortSignal.timeout(9000),
       });
       const data = await response.json();
       if (data.summary) {
-        addTelemetryRecord({ durationSeconds: duration, customerName, transcript: snap, summary: data.summary });
+        addTelemetryRecord({ durationSeconds, customerName, transcript: snap, summary: data.summary });
         if (session.current === call) {
           setSummary(data.summary);
           setIsSummaryOpen(true);
@@ -516,6 +565,7 @@ export default function CallCockpit() {
       {/* ── Sample Orders & Suggested Inquiries Helper ──────────────────────── */}
       <div style={{ marginTop: '24px' }}>
         <SampleInquiries
+          orders={orders}
           onSelectScenario={(prompt) => {
             if (isCallActive) void processUserUtterance(prompt);
             else handleStartCall(prompt);

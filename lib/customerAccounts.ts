@@ -1,6 +1,5 @@
-import { CustomerProfile, OrderStatus } from './types';
-import { DEMO_CUSTOMER } from './brandKnowledge';
-import { createOrder, getOrderDetails } from './orderDatabase';
+import { CustomerProfile, OrderStatus, Order } from './types';
+import { AURA_PRODUCT_CATALOG, DEMO_CUSTOMER } from './brandKnowledge';
 
 export interface ExtendedCustomerAccount extends CustomerProfile {
   phone: string;
@@ -85,15 +84,23 @@ export function setActiveCustomer(customer: ExtendedCustomerAccount): void {
 /**
  * Logs in a customer by Email, Phone, or ID
  */
+function mobileNumber(value: string) {
+  if (!/^[+\d\s()-]+$/.test(value)) return '';
+  const digits = value.replace(/\D/g, '');
+  if (/^91\d{10}$/.test(digits)) return digits.slice(2);
+  return digits.length === 10 ? digits : '';
+}
+
 export function loginCustomer(identifier: string): ExtendedCustomerAccount | null {
   const query = identifier.trim().toLowerCase();
-  const list = getAvailableCustomers();
-  const match = list.find(c =>
+  if (!query) return null;
+  const mobile = mobileNumber(query);
+  const match = getAvailableCustomers().find(c => c.id !== 'guest' && (
     c.id.toLowerCase() === query ||
     c.email.toLowerCase() === query ||
-    c.phone.replace(/\D/g, '') === query.replace(/\D/g, '') ||
+    (mobile && mobileNumber(c.phone) === mobile) ||
     c.name.toLowerCase() === query
-  );
+  ));
 
   if (match) {
     setActiveCustomer(match);
@@ -121,7 +128,7 @@ export function isCustomerAuthenticated(customer?: ExtendedCustomerAccount | nul
 /**
  * Creates a new custom dummy account and syncs it with the live OMS
  */
-export function createCustomerAccount(params: {
+export async function createCustomerAccount(params: {
   name: string;
   email: string;
   phone?: string;
@@ -129,63 +136,56 @@ export function createCustomerAccount(params: {
   product?: string;
   orderStatus?: OrderStatus;
   daysSinceDelivery?: number;
-}): ExtendedCustomerAccount {
-  const id = `cust-${Date.now().toString().slice(-4)}`;
+}): Promise<ExtendedCustomerAccount> {
+  const id = 'cust-' + crypto.randomUUID();
   const name = params.name.trim();
-  const email = params.email.trim();
-  const phone = params.phone?.trim() || '+91 98000 00000';
+  const email = params.email.trim().toLowerCase();
+  const phone = params.phone?.trim() || '';
+  const mobile = mobileNumber(phone);
+  if (phone && phone !== '+91' && !mobile) throw new Error('Enter a 10-digit mobile number or leave it blank.');
+  const accounts = getAvailableCustomers();
+  if (accounts.some(c => c.email.toLowerCase() === email || (mobile && mobileNumber(c.phone) === mobile))) {
+    throw new Error('A demo profile already uses this email or mobile number.');
+  }
 
-  let activeOrderId: string | undefined = undefined;
-  let orderProduct: string | undefined = undefined;
-  let orderStatus: OrderStatus | undefined = undefined;
-  let orderNotes: string | undefined = undefined;
-
+  let order: Order | undefined;
   if (params.createOrder) {
-    const product = params.product || 'Ceramide Barrier Cream';
-    const status = params.orderStatus || 'Processing';
-    const daysSince = params.daysSinceDelivery !== undefined ? params.daysSinceDelivery : (status === 'Delivered' ? 1 : undefined);
-
-    const orderRes = createOrder({
-      customerName: name,
-      product,
-      value: 749,
-      status,
-      daysSinceDelivery: daysSince,
-      carrier: status === 'Processing' ? 'Unassigned (Warehouse)' : 'BlueDart',
-      estimatedDelivery: status === 'Out for Delivery' ? 'Expected by 6 PM today' : undefined
+    const product = AURA_PRODUCT_CATALOG.find(item => item.name === (params.product || 'Ceramide Barrier Cream'));
+    if (!product) throw new Error('Choose a product from the catalog.');
+    const response = await fetch('/api/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'create',
+        orderData: {
+          customerName: name,
+          product: product.name,
+          value: product.price,
+          status: params.orderStatus || 'Processing',
+          daysSinceDelivery: params.daysSinceDelivery
+        }
+      })
     });
-
-    if (orderRes.success && orderRes.order) {
-      activeOrderId = orderRes.order.orderId;
-      orderProduct = orderRes.order.product;
-      orderStatus = orderRes.order.status;
-      orderNotes = orderRes.order.notes;
-    }
+    const result = await response.json();
+    if (!response.ok || !result.result?.order) throw new Error(result.message || 'Order creation failed.');
+    order = result.result.order;
   }
 
   const newAccount: ExtendedCustomerAccount = {
     id,
     name,
     email,
-    phone,
-    orderIds: activeOrderId ? [activeOrderId] : [],
-    orderProduct,
-    orderStatus,
-    orderNotes,
+    phone: mobile ? '+91 ' + mobile : '',
+    orderIds: order ? [order.orderId] : [],
+    orderProduct: order?.product,
+    orderStatus: order?.status,
+    orderNotes: order?.notes,
     isCustom: true
   };
 
-  if (typeof window !== 'undefined') {
-    try {
-      const all = getAvailableCustomers();
-      const updated = [...all, newAccount];
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updated));
-      setActiveCustomer(newAccount);
-    } catch (err) {
-      console.error('Failed to save custom customer:', err);
-    }
-  }
-
+  const custom = getAvailableCustomers().filter(account => account.isCustom);
+  localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify([...custom, newAccount]));
+  setActiveCustomer(newAccount);
   return newAccount;
 }
 
@@ -199,23 +199,8 @@ export function getCustomerPersonalizedGreeting(customer?: ExtendedCustomerAccou
 
   const firstName = customer.name.split(' ')[0];
 
-  if (customer.orderIds.length > 1) {
-    return 'Namaste ' + firstName + '! I am Aria from Aura Skincare. Which order or product can I help you with?';
-  }
-
-  if (customer.orderIds.length === 1) {
-    const orderDetails = getOrderDetails(customer.orderIds[0]);
-    if (orderDetails.found) {
-      if (orderDetails.status === 'Out for Delivery') {
-        return `Namaste ${firstName}! Thank you for calling Aura Skincare. I see your order for the ${orderDetails.product} is out for delivery today. How can I assist you?`;
-      }
-      if (orderDetails.status === 'Processing') {
-        return `Namaste ${firstName}! Thank you for calling Aura Skincare. I see your order for the ${orderDetails.product} is currently processing at our warehouse. How may I help you today?`;
-      }
-      if (orderDetails.status === 'Delivered') {
-        return `Namaste ${firstName}! Thank you for calling Aura Skincare. I see your order for the ${orderDetails.product} was recently delivered. How can I help you today?`;
-      }
-    }
+  if (customer.orderIds?.length) {
+    return `Namaste ${firstName}! I am Aria from Aura Skincare. Which order or product can I help you with?`;
   }
 
   return `Namaste ${firstName}! Thank you for calling Aura Skincare. How may I assist you with your skincare routine or orders today?`;

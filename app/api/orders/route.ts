@@ -1,29 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAllOrders, getOrderDetails, cancelOrder, createOrder, resetOrderDatabase } from '@/lib/orderDatabase';
 
-export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const reset = searchParams.get('reset');
-
-  if (reset === 'true') {
-    resetOrderDatabase();
-    return NextResponse.json({
-      success: true,
-      message: 'Order database reset to seed state.',
-      orders: getAllOrders()
-    });
-  }
-
-  const orders = getAllOrders();
-  return NextResponse.json({ success: true, orders });
+export async function GET() {
+  return NextResponse.json({ success: true, orders: getAllOrders() });
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json({ success: false, message: 'Expected a JSON order request.' }, { status: 400 });
+    }
     const { action, orderId, orderData } = body;
 
-    // Create new order action
+    if (action === 'reset') {
+      resetOrderDatabase();
+      return NextResponse.json({ success: true, orders: getAllOrders() });
+    }
+
     if (action === 'create') {
       if (!orderData) {
         return NextResponse.json(
@@ -32,6 +26,10 @@ export async function POST(req: NextRequest) {
         );
       }
       const result = createOrder(orderData);
+      if (!result.success) {
+        const status = result.error === 'DUPLICATE_ORDER' ? 409 : 400;
+        return NextResponse.json({ success: false, result, message: result.message }, { status });
+      }
       return NextResponse.json({
         success: result.success,
         result,
@@ -39,7 +37,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    if (!orderId) {
+    if (typeof orderId !== 'string' || !orderId.trim()) {
       return NextResponse.json(
         { success: false, error: 'MISSING_ORDER_ID', message: 'Order ID is required.' },
         { status: 400 }
