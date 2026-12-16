@@ -55,8 +55,7 @@ export interface CustomerProfile {
   id: string;
   name: string;
   email: string;
-  tier: 'Gold Member' | 'Silver Member' | 'First-Time Customer';
-  activeOrderId?: string;
+  orderIds: string[];
 }
 
 export interface StructuredCallSummary {

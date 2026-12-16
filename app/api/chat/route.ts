@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getOrderDetails, cancelOrder, getAllOrders, normalizeOrderId, findOrderByCustomerName } from '@/lib/orderDatabase';
+import { getOrderDetails, cancelOrder, getAllOrders, normalizeOrderId, findOrdersByCustomerName } from '@/lib/orderDatabase';
 import { normalizeTextForVoice } from '@/lib/voiceNormalizer';
-import { AURA_BRAND_OVERVIEW, BRAND_POLICIES, AURA_PRODUCT_CATALOG } from '@/lib/brandKnowledge';
 import { CustomerProfile } from '@/lib/types';
 
 const SYSTEM_PROMPT = `You are Aria, an intelligent, empathetic, and professional Indian customer support specialist for Aura Skincare—a premium Indian organic botanical skincare brand.
@@ -60,12 +59,11 @@ VOICE-FIRST COMMUNICATION RULES:
 - Do NOT use markdown symbols, bullet points, headers, or asterisks.
 - Pronounce currency as "Rupees" (never write ₹).
 - Pronounce Order IDs clearly (e.g., "Order O-R-D 101").
-- If the customer asks about an order without an ID, check if their profile has an active order or ask for their order ID or full name.
+- If the customer asks about an order without an ID, ask which product or order number they mean when multiple orders match. Never guess an order or claim a cancellation without a successful result.
 - Never promise anything outside the stated brand policies.
 
 TOOLS AVAILABLE:
 - get_order_details(order_id: string): Look up real-time status and policy info for an order by Order ID (ORD-101) or customer name (e.g. "Priya Sharma").
-- cancel_order(order_id: string): Attempt cancellation for an order.
 `;
 
 const TOOL_DEFINITIONS = [
@@ -85,49 +83,107 @@ const TOOL_DEFINITIONS = [
         required: ['order_id']
       }
     }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'cancel_order',
-      description: 'Cancel an order in the Aura Skincare database if eligible under policy (status must be Processing).',
-      parameters: {
-        type: 'object',
-        properties: {
-          order_id: {
-            type: 'string',
-            description: 'The order identifier to cancel, e.g. ORD-103'
-          }
-        },
-        required: ['order_id']
-      }
-    }
   }
 ];
 
-// Fallback deterministic logic when no API key is provided
-function handleDeterministicFallback(
-  userMessage: string,
-  history: any[],
-  customerProfile?: CustomerProfile | null
-) {
-  const lower = userMessage.toLowerCase();
-  let extractedOrderId = normalizeOrderId(userMessage);
+type Message = { role: string; content: string };
 
-  // Check if customer name in user message maps to an order (e.g. "Priya Sharma", "Rahul", "Ananya")
-  if (!extractedOrderId) {
-    const matchedByName = findOrderByCustomerName(userMessage);
-    if (matchedByName) {
-      extractedOrderId = matchedByName.orderId;
+function resolveOrderRequest(text: string, messages: Message[], profile?: CustomerProfile) {
+  const lower = text.toLowerCase();
+  const id = normalizeOrderId(text);
+  const named = findOrdersByCustomerName(text);
+  const orders = named.length ? named : getAllOrders().filter(order =>
+    profile?.orderIds?.includes(order.orderId) && order.customerName === profile.name
+  );
+  const previous = messages.filter(message => message.role === 'assistant').at(-1)?.content ?? '';
+  const pending = previous.match(/^Which order should I (track|cancel|return|check for damage)\?/i)?.[1];
+  const damage = /\b(broken|damaged|leaking|leak|shattered|spilled|defective|cracked)\b/.test(lower);
+  const cancellation = /\bcancel\b/.test(lower);
+  const returns = /\b(return|refund)\b/.test(lower);
+  const tracking = /\b(track|tracking|status|where is|where's|when will|my orders?|my package|my shipment|list orders|show orders)\b/.test(lower);
+  const words = lower.split(/\W+/);
+  const products = orders.filter(order => {
+    const keywords = order.product.toLowerCase().match(/[a-z]{4,}/g) ?? [];
+    return keywords.some(word => words.includes(word));
+  });
+  const selection = id || (products.length === 1 ? products[0].orderId : null);
+  const multipleIds = new Set(lower.match(/\b\d{3,5}\b/g)).size > 1;
+  if (cancellation && (multipleIds || (id && products.some(order => order.orderId !== id)))) {
+    return { message: 'Which order should I cancel? Please give one order number.', toolCalls: [] };
+  }
+  const clarification = pending && selection && !/\b(how|why|when|what|where|track|status|instead|actually|no|never|not)\b/.test(lower);
+  if (!id && !damage && !cancellation && !returns && !tracking && !clarification) return null;
+  if (/\b(policy|policies|exchange|ingredients|charges|fees|cash on delivery|flight|weather|hotel)\b/.test(lower)) return null;
+
+  let action = 'track';
+  if (damage) action = 'check for damage';
+  else if (cancellation) action = 'cancel';
+  else if (returns) action = 'return';
+  else if (clarification) action = pending;
+
+  const askingEligibility = /\b(can i|could i|eligible|possible|how|whether|what|why|when|did|will i|if|would i)\b/.test(lower);
+  if (action === 'cancel' && /\b(don['’]?t|do not|never|can['’]?t|cannot|not|stop|no longer|avoid|unless|except)\b/.test(lower)) {
+    return { message: 'I have left your orders as they are.', toolCalls: [] };
+  }
+  if (action === 'cancel' && /\b(and|or|both|all)\b/.test(lower)) {
+    return { message: 'Which order should I cancel? Please give one order number.', toolCalls: [] };
+  }
+  if (action === 'cancel' && askingEligibility && !selection) {
+    return { message: 'Only processing orders can be cancelled. To cancel one, say cancel followed by its order number.', toolCalls: [] };
+  }
+
+  if (orders.length > 1 && !selection) {
+    if (action === 'track' && /\b(orders|all|list)\b/.test(lower)) {
+      const statuses = orders.map(order => `${order.orderId}, ${order.product}, ${order.status.toLowerCase()}`);
+      return { message: statuses.join('. ') + '.', toolCalls: [] };
     }
+    return { message: `Which order should I ${action}? Please say the product or order number.`, toolCalls: [] };
+  }
+  const orderId = selection || orders[0]?.orderId;
+  if (!orderId) return { message: `Which order should I ${action}? Please say your order number.`, toolCalls: [] };
+
+  const details = getOrderDetails(orderId);
+  const toolCalls = [{ toolName: 'get_order_details', params: { order_id: orderId }, result: details }];
+  if (!details.found) return { message: details.message, toolCalls };
+  if (action === 'cancel' && askingEligibility) {
+    const message = details.canCancel
+      ? `${orderId} is processing and can be cancelled. Say cancel followed by the order number to proceed.`
+      : `${orderId} is ${details.status?.toLowerCase()}. Only processing orders can be cancelled.`;
+    return { message, toolCalls };
+  }
+  if (action === 'cancel') {
+    const result = cancelOrder(orderId);
+    return {
+      message: result.message,
+      toolCalls: [{ toolName: 'cancel_order', params: { order_id: orderId }, result }]
+    };
+  }
+  if (action === 'check for damage') {
+    const message = (details.daysSinceDelivery ?? 0) > 2
+      ? `Your ${details.product} was delivered ${details.daysSinceDelivery} days ago. We need a photo within 48 hours of delivery, so this order is outside the replacement window.`
+      : `I am sorry your ${details.product} arrived damaged. Please email a photo and ${orderId} to support@auraskin.com within 48 hours of delivery for a free replacement.`;
+    return { message, toolCalls };
+  }
+  if (action === 'return') {
+    const message = (details.daysSinceDelivery ?? 0) > 7
+      ? `Your ${details.product} was delivered ${details.daysSinceDelivery} days ago, outside our return window of 7 days.`
+      : `For ${orderId}, we accept returns within 7 days of delivery for unopened, unused items with the original seals intact.`;
+    return { message, toolCalls };
   }
 
-  // If still no order ID mentioned, but active customer profile has a linked order
-  if (!extractedOrderId && customerProfile?.activeOrderId) {
-    extractedOrderId = customerProfile.activeOrderId;
+  let message = `${orderId} for ${details.product} is ${details.status?.toLowerCase()}.`;
+  if (details.status === 'Out for Delivery' || details.status === 'Shipped') {
+    message += ` ${details.carrier || 'Your courier'}. ${details.estimatedDelivery || ''}`;
+  } else if (details.status === 'Delivered') {
+    message = `${orderId} for ${details.product} was delivered ${details.deliveredDate || 'recently'} via ${details.carrier || 'your courier'}.`;
   }
+  return { message, toolCalls };
+}
 
-  // 1. Out of scope check
+function handleDeterministicFallback(userMessage: string, customerProfile?: CustomerProfile | null) {
+  const lower = userMessage.toLowerCase();
+
+  // Out of scope check
   if (lower.includes('flight') || lower.includes('goa') || lower.includes('weather') || lower.includes('cricket') || lower.includes('hotel') || lower.includes('movie')) {
     return {
       message: "I can only assist with Aura Skincare orders, organic products, and brand policies. Is there anything regarding your skincare order I can help you with today?",
@@ -135,45 +191,7 @@ function handleDeterministicFallback(
     };
   }
 
-  // 2. Damaged / Defective / Broken bottle / Leaking item policy flow (48-hour transit policy)
-  if (
-    lower.includes('broken') ||
-    lower.includes('damaged') ||
-    lower.includes('leaking') ||
-    lower.includes('leak') ||
-    lower.includes('shattered') ||
-    lower.includes('spilled') ||
-    lower.includes('defective') ||
-    lower.includes('cracked')
-  ) {
-    if (extractedOrderId) {
-      const details = getOrderDetails(extractedOrderId);
-      const toolCalls = [{ toolName: 'get_order_details', params: { order_id: extractedOrderId }, result: details }];
-
-      if (details.found) {
-        // If order was delivered more than 2 days ago (e.g. ORD-102 delivered 14 days ago)
-        if (details.daysSinceDelivery && details.daysSinceDelivery > 2) {
-          return {
-            message: `I am very sorry your ${details.product} was damaged, however order ${details.orderId} was delivered ${details.daysSinceDelivery} days ago. Our transit damage policy strictly requires damages to be reported within 48 hours of delivery with photo proof, so we cannot issue a replacement at this stage.`,
-            toolCalls
-          };
-        }
-
-        // Within 48-hour window (or Out for Delivery today) -> Free instant replacement
-        return {
-          message: `I am so sorry to hear your ${details.product} arrived damaged for order ${details.orderId}! Under our 48-hour damaged product policy, we will arrange an immediate free replacement. Please email a quick photo of the damaged bottle to support@auraskin.com or WhatsApp us at 98765-43210, and we will dispatch your replacement today.`,
-          toolCalls
-        };
-      }
-    }
-
-    return {
-      message: "I am very sorry to hear your product arrived damaged! Under our 48-hour damaged product policy, we provide an immediate free replacement with photographic proof. Could you please share your order ID or full name so I can initiate your replacement?",
-      toolCalls: []
-    };
-  }
-
-  // 3. Product Exchange Policy Check (Direct exchanges not supported)
+  // Product Exchange Policy Check (Direct exchanges not supported)
   if (lower.includes('exchange')) {
     return {
       message: "Under Aura Skincare policy, direct product exchanges are not supported. If your item is unopened, you can return it within 7 days of delivery for a refund and place a new order on our website.",
@@ -181,7 +199,14 @@ function handleDeterministicFallback(
     };
   }
 
-  // 4. Product & Ingredient Consultations
+  if (/\bcancell?ation\b|\bcancel\b/.test(lower)) {
+    return { message: 'Only orders that are still processing can be cancelled. You can refuse delivery for a dispatched order.', toolCalls: [] };
+  }
+  if (/\b(returns?|refunds?)\b/.test(lower)) {
+    return { message: 'We accept returns within 7 days of delivery for unopened, unused products in their original packaging.', toolCalls: [] };
+  }
+
+  // Product & Ingredient Consultations
   // Vitamin C Glow Serum
   if (lower.includes('vitamin c') || (lower.includes('serum') && !lower.includes('sunscreen') && !lower.includes('oil'))) {
     return {
@@ -238,101 +263,7 @@ function handleDeterministicFallback(
     };
   }
 
-  // 4. Cancellation intent
-  if (lower.includes('cancel')) {
-    if (extractedOrderId) {
-      const result = cancelOrder(extractedOrderId);
-      const toolCalls = [{ toolName: 'cancel_order', params: { order_id: extractedOrderId }, result }];
-
-      return {
-        message: result.message || `Order ${extractedOrderId} cancellation processed.`,
-        toolCalls
-      };
-    } else {
-      return {
-        message: "I can certainly check cancellation options for you. Could you please provide your order ID, such as ORD-101 or ORD-103, or your full name?",
-        toolCalls: []
-      };
-    }
-  }
-
-  // 5. Return / Refund / Exchange intent
-  if (lower.includes('return') || lower.includes('refund') || lower.includes('exchange')) {
-    if (lower.includes('exchange')) {
-      return {
-        message: "Under Aura Skincare policy, direct product exchanges are not supported. If your item is unopened, you can return it within 7 days of delivery for a refund and place a new order on our website.",
-        toolCalls: []
-      };
-    }
-
-    if (extractedOrderId) {
-      const details = getOrderDetails(extractedOrderId);
-      const toolCalls = [{ toolName: 'get_order_details', params: { order_id: extractedOrderId }, result: details }];
-
-      if (!details.found) {
-        return {
-          message: `I could not locate an order matching ${extractedOrderId}. Could you please verify the order ID from your confirmation email?`,
-          toolCalls
-        };
-      }
-
-      if (details.daysSinceDelivery && details.daysSinceDelivery > 7) {
-        return {
-          message: `I checked order ${details.orderId} for your ${details.product}. It was delivered ${details.daysSinceDelivery} days ago. Our policy allows returns strictly within 7 days for unopened products, so unfortunately this order is no longer eligible for a return.`,
-          toolCalls
-        };
-      }
-      return {
-        message: `For order ${details.orderId}, our policy allows returns within 7 days of delivery for unopened and unused items with original safety seals intact.`,
-        toolCalls
-      };
-    } else {
-      return {
-        message: "Aura Skincare accepts returns within 7 days of delivery for unopened, unused products in original packaging. Do you have an order ID or full name you would like me to check?",
-        toolCalls: []
-      };
-    }
-  }
-
-  // 6. Order status / tracking intent
-  if (extractedOrderId || lower.includes('where is') || lower.includes('track') || lower.includes('status') || lower.includes('delivery')) {
-    if (extractedOrderId) {
-      const details = getOrderDetails(extractedOrderId);
-      const toolCalls = [{ toolName: 'get_order_details', params: { order_id: extractedOrderId }, result: details }];
-
-      if (!details.found) {
-        return {
-          message: `I could not find an order with the identifier ${extractedOrderId}. Could you please double check your order confirmation email and verify the ID?`,
-          toolCalls
-        };
-      }
-
-      let trackingPhrase = '';
-      if (details.status === 'Out for Delivery') {
-        trackingPhrase = `Your ${details.product} is currently out for delivery with ${details.carrier || 'BlueDart'} and is ${details.estimatedDelivery || 'expected today'}.`;
-      } else if (details.status === 'Delivered') {
-        trackingPhrase = `Your order ${details.orderId} for ${details.product} was delivered ${details.deliveredDate || 'recently'}${details.carrier ? ' via ' + details.carrier : ''}.`;
-      } else if (details.status === 'Processing') {
-        trackingPhrase = `Your order ${details.orderId} for ${details.product} is currently in Processing at our warehouse and is eligible for cancellation if needed.`;
-      } else if (details.status === 'Cancelled') {
-        trackingPhrase = `Order ${details.orderId} for ${details.product} was cancelled. No delivery will be made.`;
-      } else {
-        trackingPhrase = `Your order ${details.orderId} for ${details.product} is currently ${details.status}${details.carrier ? ' with ' + details.carrier : ''}.`;
-      }
-
-      return {
-        message: `I located your order ${details.orderId} for ${details.customerName}. ${trackingPhrase}`,
-        toolCalls
-      };
-    } else {
-      return {
-        message: "I would be happy to track your order for you. Could you please share your order ID, for example ORD-101, or your account name?",
-        toolCalls: []
-      };
-    }
-  }
-
-  // 7. Policy inquiries (shipping, COD)
+  // Policy inquiries (shipping, COD)
   if (lower.includes('shipping') || lower.includes('charge') || lower.includes('fee')) {
     return {
       message: "We offer free delivery across India on orders above 499 Rupees. For orders below that, there is a flat 50 Rupees shipping fee, and delivery takes 3 to 5 business days.",
@@ -376,11 +307,14 @@ export async function POST(req: NextRequest) {
     const geminiKey = process.env.GEMINI_API_KEY;
     const openaiKey = process.env.OPENAI_API_KEY;
 
-    let responseMessage = '';
-    let toolCallsExecuted: any[] = [];
+    // Handle clear order requests once, before any remote inference.
+    const orderReply = resolveOrderRequest(latestUserMessage, conversation, customerProfile);
+    let responseMessage = orderReply?.message ?? '';
+    let toolCallsExecuted: any[] = orderReply?.toolCalls ?? [];
     let llmProvider = 'deterministic-engine';
 
-    if (groqKey || geminiKey || openaiKey) {
+    if (!orderReply && (groqKey || geminiKey || openaiKey)) {
+      const signal = AbortSignal.any([req.signal, AbortSignal.timeout(4500)]);
       try {
         let baseURL = 'https://api.openai.com/v1';
         let apiKey = openaiKey || '';
@@ -400,7 +334,7 @@ export async function POST(req: NextRequest) {
 
         let dynamicSystemPrompt = SYSTEM_PROMPT;
         if (customerProfile && customerProfile.id !== 'guest') {
-          dynamicSystemPrompt += `\nCURRENT AUTHENTICATED CALLER PROFILE:\n- Name: ${customerProfile.name}\n- Membership: ${customerProfile.tier}\n- Email: ${customerProfile.email}\n- Active Order ID: ${customerProfile.activeOrderId || 'None'}\nIf the caller asks about their order or cancellation without specifying an ID, proactively verify against their active order ${customerProfile.activeOrderId || ''}.\n`;
+          dynamicSystemPrompt += '\nCaller: ' + customerProfile.name + '\nOrders: ' + (customerProfile.orderIds || []).join(', ');
         }
 
         const formattedMessages = [
@@ -410,6 +344,7 @@ export async function POST(req: NextRequest) {
 
         // Call LLM with tool definitions
         const initialRes = await fetch(`${baseURL}/chat/completions`, {
+          signal,
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -438,8 +373,6 @@ export async function POST(req: NextRequest) {
             let toolResult: any = {};
             if (functionName === 'get_order_details') {
               toolResult = getOrderDetails(args.order_id);
-            } else if (functionName === 'cancel_order') {
-              toolResult = cancelOrder(args.order_id);
             }
 
             toolCallsExecuted.push({
@@ -460,6 +393,7 @@ export async function POST(req: NextRequest) {
             ];
 
             const secondRes = await fetch(`${baseURL}/chat/completions`, {
+              signal,
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
@@ -487,7 +421,7 @@ export async function POST(req: NextRequest) {
 
     // Fallback if cloud LLM wasn't called or produced empty response
     if (!responseMessage) {
-      const fallback = handleDeterministicFallback(latestUserMessage, conversation, customerProfile);
+      const fallback = handleDeterministicFallback(latestUserMessage, customerProfile);
       responseMessage = fallback.message;
       toolCallsExecuted = fallback.toolCalls;
     }

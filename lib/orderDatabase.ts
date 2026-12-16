@@ -1,10 +1,11 @@
+import { DEMO_CUSTOMER } from './brandKnowledge';
 import { Order, OrderStatus } from './types';
 
 // Initial Seed Database for Aura Skincare orders
 const SEED_ORDERS: Record<string, Order> = {
   'ORD-101': {
     orderId: 'ORD-101',
-    customerName: 'Priya Sharma',
+    customerName: DEMO_CUSTOMER.name,
     product: 'Vitamin C Serum (30ml)',
     value: 699,
     status: 'Out for Delivery',
@@ -18,7 +19,7 @@ const SEED_ORDERS: Record<string, Order> = {
   },
   'ORD-102': {
     orderId: 'ORD-102',
-    customerName: 'Rahul Verma',
+    customerName: DEMO_CUSTOMER.name,
     product: 'Hydrating Sunscreen SPF 50',
     value: 499,
     status: 'Delivered',
@@ -33,7 +34,7 @@ const SEED_ORDERS: Record<string, Order> = {
   },
   'ORD-103': {
     orderId: 'ORD-103',
-    customerName: 'Ananya Patel',
+    customerName: DEMO_CUSTOMER.name,
     product: 'Green Tea Face Wash + Toner',
     value: 850,
     status: 'Processing',
@@ -98,23 +99,13 @@ export function normalizeOrderId(rawInput: string | null | undefined): string | 
   return null;
 }
 
-/**
- * Helper to find an order by customer name (e.g., "Priya Sharma", "Rahul", "Ananya")
- */
-export function findOrderByCustomerName(nameQuery: string): Order | null {
-  if (!nameQuery) return null;
-  const store = getStore();
-  const search = nameQuery.trim().toLowerCase();
-
-  // Try exact match or first/last name match
-  for (const order of Object.values(store)) {
-    const cust = order.customerName.toLowerCase();
-    const firstName = cust.split(' ')[0];
-    if (cust === search || cust.includes(search) || search.includes(firstName)) {
-      return order;
-    }
-  }
-  return null;
+export function findOrdersByCustomerName(query: string): Order[] {
+  const words: string[] = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  if (!words.length) return [];
+  return getAllOrders().filter(order => {
+    const name = order.customerName.toLowerCase();
+    return name === query.trim().toLowerCase() || words.includes(name.split(' ')[0]);
+  });
 }
 
 /**
@@ -124,17 +115,16 @@ export function getOrderDetails(orderIdRaw: string) {
   const store = getStore();
   const canonicalId = normalizeOrderId(orderIdRaw);
 
-  let order: Order | undefined;
-
-  if (canonicalId && store[canonicalId]) {
-    order = store[canonicalId];
-  } else {
-    // Check if user passed a customer name instead of an Order ID
-    const byName = findOrderByCustomerName(orderIdRaw);
-    if (byName) {
-      order = byName;
-    }
+  const matches = canonicalId ? [] : findOrdersByCustomerName(orderIdRaw || '');
+  if (matches.length > 1) {
+    return {
+      found: false,
+      error: 'MULTIPLE_ORDERS',
+      orderIds: matches.map(order => order.orderId),
+      message: 'Which order do you mean? Please say the product or order number.'
+    };
   }
+  const order = canonicalId ? store[canonicalId] : matches[0];
 
   if (!order) {
     return {
@@ -203,7 +193,7 @@ export function cancelOrder(orderIdRaw: string) {
       error: 'POLICY_VIOLATION_CANNOT_CANCEL_DISPATCHED',
       orderId: order.orderId,
       status: order.status,
-      message: `Order ${order.orderId} is currently ${order.status} with ${order.carrier || 'the courier'}. Under Aura Skincare policy, orders cannot be cancelled once dispatched. Please advise the customer to politely refuse delivery at the doorstep when the courier arrives.`
+      message: `Order ${order.orderId} is currently ${order.status} with ${order.carrier || 'the courier'}. Under Aura Skincare policy, orders cannot be cancelled once dispatched. You can refuse the package when the courier arrives.`
     };
   }
 
@@ -213,7 +203,7 @@ export function cancelOrder(orderIdRaw: string) {
       error: 'POLICY_VIOLATION_ALREADY_DELIVERED',
       orderId: order.orderId,
       status: order.status,
-      message: `Order ${order.orderId} has already been delivered. It cannot be cancelled. The customer may request a return within 7 days if the item is unopened and unused.`
+      message: `Order ${order.orderId} has already been delivered. It cannot be cancelled. You may request a return within 7 days if the item is unopened and unused.`
     };
   }
 

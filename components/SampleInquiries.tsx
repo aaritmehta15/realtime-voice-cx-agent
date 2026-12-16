@@ -1,5 +1,6 @@
 'use client';
 
+import { DEMO_CUSTOMER } from '@/lib/brandKnowledge';
 import { Package, CheckCircle2, AlertTriangle, XCircle, HelpCircle, MessageSquare } from 'lucide-react';
 
 interface SampleInquiriesProps {
@@ -11,7 +12,7 @@ export default function SampleInquiries({ onSelectScenario, disabled }: SampleIn
   const SAMPLE_ORDERS = [
     {
       id: 'ORD-101',
-      customer: 'Priya Sharma',
+      customer: DEMO_CUSTOMER.name,
       product: 'Vitamin C Serum (30ml)',
       value: '₹699',
       carrier: 'BlueDart (BD-982103)',
@@ -26,7 +27,7 @@ export default function SampleInquiries({ onSelectScenario, disabled }: SampleIn
     },
     {
       id: 'ORD-102',
-      customer: 'Rahul Verma',
+      customer: DEMO_CUSTOMER.name,
       product: 'Hydrating Sunscreen SPF 50',
       value: '₹499',
       carrier: 'Delhivery (DL-441029)',
@@ -40,7 +41,7 @@ export default function SampleInquiries({ onSelectScenario, disabled }: SampleIn
     },
     {
       id: 'ORD-103',
-      customer: 'Ananya Patel',
+      customer: DEMO_CUSTOMER.name,
       product: 'Green Tea Face Wash + Toner',
       value: '₹850',
       carrier: 'Warehouse (Unassigned)',
@@ -57,7 +58,7 @@ export default function SampleInquiries({ onSelectScenario, disabled }: SampleIn
     { label: 'Vitamin C Ingredients', prompt: 'What active ingredients are in your Vitamin C serum and how do I apply it?' },
     { label: 'Sunscreen on Oily Skin', prompt: 'Is your sunscreen suitable for oily skin and does it leave a white cast?' },
     { label: 'Kumkumadi Oil Benefits', prompt: 'What are the ingredients and skin benefits of Kumkumadi Night Oil?' },
-    { label: 'Lookup by Customer Name', prompt: 'Hi, I am Priya Sharma. What is the status of my order?' },
+    { label: 'List My Orders', prompt: 'Hi, I am Priya Sharma. What are my orders?' },
     { label: 'Product Exchange Rule', prompt: 'Can I exchange my sunscreen for the Kumkumadi night oil?' },
     { label: 'Shipping Rules', prompt: 'What are your delivery charges and timelines?' },
     { label: 'COD Limit', prompt: 'Is Cash on Delivery available, and what is the limit?' },

@@ -11,13 +11,7 @@ export const dynamic = 'force-dynamic';
 // In-process RAM cache: phrase → Buffer (max 100 entries, ~5MB)
 const cache = new Map<string, Buffer>();
 
-// Pre-warm frequently used Aria phrases at server startup
-const PREWARM = [
-  'Namaste! I am Aria from Aura Skincare. How can I help with your orders or skincare questions today?',
-  'Namaste! I am Aria from Aura Skincare. How can I assist you with your order today?',
-  'I am checking that for you right now.',
-  'I experienced a brief connection delay. Could you please repeat that?',
-];
+const pending = new Map<string, Promise<Buffer>>();
 
 function escapeXml(unsafe: string): string {
   return unsafe.replace(/[<>&"']/g, (c) => {
@@ -86,9 +80,15 @@ async function synthesize(text: string): Promise<Buffer> {
         if (str.includes('Path:turn.end')) {
           clearTimeout(timeout);
           try { ws.close(); } catch (_) {}
-          resolve(Buffer.concat(chunks));
+          if (chunks.length) resolve(Buffer.concat(chunks));
+          else reject(new Error('TTS_EMPTY'));
         }
       }
+    });
+
+    ws.on('close', () => {
+      clearTimeout(timeout);
+      reject(new Error('TTS_CLOSED'));
     });
 
     ws.on('error', (err: any) => {
@@ -99,17 +99,26 @@ async function synthesize(text: string): Promise<Buffer> {
   });
 }
 
-// Kick off pre-warming in background
-(async () => {
-  for (const phrase of PREWARM) {
-    const key = normalizeTextForVoice(phrase).toLowerCase();
-    if (cache.has(key)) continue;
-    try {
-      const buf = await synthesize(normalizeTextForVoice(phrase));
-      cache.set(key, buf);
-    } catch (_) { /* non-fatal */ }
+async function loadSpeech(text: string, key: string) {
+  const cached = cache.get(key);
+  if (cached) return cached;
+  const inFlight = pending.get(key);
+  if (inFlight) return inFlight;
+
+  const request = synthesize(text);
+  pending.set(key, request);
+  try {
+    const audio = await request;
+    if (cache.size >= 100) {
+      const oldest = cache.keys().next().value;
+      if (oldest) cache.delete(oldest);
+    }
+    cache.set(key, audio);
+    return audio;
+  } finally {
+    pending.delete(key);
   }
-})();
+}
 
 export async function GET(req: NextRequest) {
   const rawText = new URL(req.url).searchParams.get('text');
@@ -125,38 +134,15 @@ export async function GET(req: NextRequest) {
   const key = text.toLowerCase();
 
   try {
-    // ── Cache HIT → instant 0ms response ────────────────────────────────
-    if (cache.has(key)) {
-      const buf = cache.get(key)!;
-      return new NextResponse(new Uint8Array(buf), {
-        status: 200,
-        headers: {
-          'Content-Type': 'audio/mpeg',
-          'Content-Length': buf.length.toString(),
-          'Cache-Control': 'public, max-age=86400',
-          'X-Cache': 'HIT',
-          'X-Voice': 'en-IN-NeerjaNeural',
-        },
-      });
-    }
-
-    // ── Cache MISS → synthesize en-IN-NeerjaNeural ──────────────────────
-    const buf = await synthesize(text);
-
-    // Evict oldest entry if over limit
-    if (cache.size >= 100) {
-      const first = cache.keys().next().value;
-      if (first) cache.delete(first);
-    }
-    cache.set(key, buf);
-
+    const cached = cache.has(key);
+    const buf = await loadSpeech(text, key);
     return new NextResponse(new Uint8Array(buf), {
       status: 200,
       headers: {
         'Content-Type': 'audio/mpeg',
         'Content-Length': buf.length.toString(),
         'Cache-Control': 'public, max-age=86400',
-        'X-Cache': 'MISS',
+        'X-Cache': cached ? 'HIT' : 'MISS',
         'X-Voice': 'en-IN-NeerjaNeural',
       },
     });

@@ -1,5 +1,6 @@
 // Integration Test for Serverless API Route Handlers
-import { GET as getOrders, POST as postOrders } from '../app/api/orders/route.ts';
+import { SEED_CUSTOMERS } from '../lib/customerAccounts.ts';
+import { GET as getOrders } from '../app/api/orders/route.ts';
 import { POST as postChat } from '../app/api/chat/route.ts';
 import { POST as postSummary } from '../app/api/summary/route.ts';
 
@@ -69,6 +70,33 @@ async function runTests() {
   const chatReturn102Data = await chatReturn102Res.json();
   assert(chatReturn102Data.success === true, 'Return check executed');
   assert(chatReturn102Data.message.includes('14 days') || chatReturn102Data.message.includes('7 days'), 'Policy timeline enforced in voice response');
+
+  async function ask(userMessage, previous) {
+    const messages = previous ? [{ role: 'assistant', content: previous }] : [];
+    messages.push({ role: 'user', content: userMessage });
+    const response = await postChat(new Request('http://localhost:3000/api/chat', {
+      method: 'POST',
+      body: JSON.stringify({ userMessage, messages, customerProfile: SEED_CUSTOMERS[0] })
+    }));
+    return response.json();
+  }
+
+  const overview = await ask('List my orders');
+  assert(['101', '102', '103'].every(id => overview.message.includes(id)), 'All three orders are listed together');
+  const clarification = await ask('Please cancel my order');
+  assert(clarification.message.includes('Which order') && !clarification.toolCalls.length, 'Ambiguous cancellation asks for an order');
+  const denial = await ask('The serum', clarification.message);
+  assert(denial.toolCalls[0]?.params.order_id === 'ORD-101' && denial.message.includes('refuse'), 'Product selection continues cancellation with the correct policy');
+  const sunscreen = await ask('Can I return my sunscreen?');
+  assert(sunscreen.message.includes('14 days'), 'Sunscreen maps to the delivered order');
+  const faceWash = await ask('Track my face wash');
+  assert(faceWash.message.includes('103') && faceWash.message.includes('processing'), 'Face wash maps to the processing order');
+  const eligibility = await ask('Can I cancel order 103?');
+  assert(eligibility.toolCalls[0]?.toolName === 'get_order_details', 'An eligibility question only checks the order');
+  const conflict = await ask('Cancel my serum order 103');
+  assert(!conflict.toolCalls.length, 'Conflicting order and product require clarification');
+  const negative = await ask("Don't cancel order 103");
+  assert(!negative.toolCalls.length, 'Negated request leaves the order alone');
 
   // 6. Test POST /api/chat - Successful Cancel on ORD-103 (Processing)
   const chatCancel103Req = new Request('http://localhost:3000/api/chat', {

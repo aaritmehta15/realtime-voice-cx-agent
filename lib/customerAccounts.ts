@@ -1,4 +1,5 @@
 import { CustomerProfile, OrderStatus } from './types';
+import { DEMO_CUSTOMER } from './brandKnowledge';
 import { createOrder, getOrderDetails } from './orderDatabase';
 
 export interface ExtendedCustomerAccount extends CustomerProfile {
@@ -9,52 +10,15 @@ export interface ExtendedCustomerAccount extends CustomerProfile {
   isCustom?: boolean;
 }
 
-export const SEED_CUSTOMERS: ExtendedCustomerAccount[] = [
-  {
-    id: 'cust-101',
-    name: 'Priya Sharma',
-    email: 'priya.sharma@aura.in',
-    phone: '+91 98201 44321',
-    tier: 'Gold Member',
-    activeOrderId: 'ORD-101',
-    orderProduct: 'Vitamin C Serum (30ml)',
-    orderStatus: 'Out for Delivery',
-    orderNotes: 'Dispatched with BlueDart (BD-982103). Expected by 6 PM today.'
-  },
-  {
-    id: 'cust-102',
-    name: 'Rahul Verma',
-    email: 'rahul.verma@aura.in',
-    phone: '+91 97112 55901',
-    tier: 'Silver Member',
-    activeOrderId: 'ORD-102',
-    orderProduct: 'Hydrating Sunscreen SPF 50',
-    orderStatus: 'Delivered',
-    orderNotes: 'Delivered 14 days ago via Delhivery (DL-441029). Past 7-day return window.'
-  },
-  {
-    id: 'cust-103',
-    name: 'Ananya Patel',
-    email: 'ananya.patel@aura.in',
-    phone: '+91 99304 88120',
-    tier: 'Gold Member',
-    activeOrderId: 'ORD-103',
-    orderProduct: 'Green Tea Face Wash + Toner',
-    orderStatus: 'Processing',
-    orderNotes: 'Placed 3 hours ago. Currently in warehouse queue, eligible for cancellation.'
-  },
-  {
-    id: 'guest',
-    name: 'Guest Caller',
-    email: 'guest@auraskin.com',
-    phone: '+91 (Unverified)',
-    tier: 'First-Time Customer',
-    activeOrderId: undefined,
-    orderProduct: undefined,
-    orderStatus: undefined,
-    orderNotes: 'No active orders on file. First-time browsing customer.'
-  }
-];
+const guest: ExtendedCustomerAccount = {
+  id: 'guest',
+  name: 'Guest Caller',
+  email: 'guest@auraskin.com',
+  phone: '+91 (Unverified)',
+  orderIds: []
+};
+
+export const SEED_CUSTOMERS: ExtendedCustomerAccount[] = [DEMO_CUSTOMER, guest];
 
 const LOCAL_STORAGE_KEY = '__AURA_CUSTOMER_ACCOUNTS__';
 const ACTIVE_CUSTOMER_KEY = '__AURA_ACTIVE_CUSTOMER_ID__';
@@ -72,9 +36,13 @@ export function getAvailableCustomers(): ExtendedCustomerAccount[] {
     if (!stored) {
       return SEED_CUSTOMERS;
     }
-    const parsed: ExtendedCustomerAccount[] = JSON.parse(stored);
-    // Merge: seed customers first, then custom
-    const customOnly = parsed.filter(c => c.isCustom);
+    // Older custom accounts stored a single order and a membership label.
+    type StoredAccount = ExtendedCustomerAccount & { activeOrderId?: string; tier?: string };
+    const parsed: StoredAccount[] = JSON.parse(stored);
+    const customOnly = parsed.filter(c => c.isCustom).map(({ activeOrderId, tier, ...account }) => ({
+      ...account,
+      orderIds: account.orderIds ?? (activeOrderId ? [activeOrderId] : [])
+    }));
     return [...SEED_CUSTOMERS, ...customOnly];
   } catch (err) {
     console.warn('Failed to read customer accounts from localStorage:', err);
@@ -138,13 +106,6 @@ export function loginCustomer(identifier: string): ExtendedCustomerAccount | nul
  * Logs out the active customer and sets status to Guest
  */
 export function logoutCustomer(): ExtendedCustomerAccount {
-  const guest = SEED_CUSTOMERS.find(c => c.id === 'guest') || {
-    id: 'guest',
-    name: 'Guest Caller',
-    email: 'guest@auraskin.com',
-    phone: '+91 (Unverified)',
-    tier: 'First-Time Customer'
-  };
   setActiveCustomer(guest);
   return guest;
 }
@@ -164,14 +125,12 @@ export function createCustomerAccount(params: {
   name: string;
   email: string;
   phone?: string;
-  tier?: 'Gold Member' | 'Silver Member' | 'First-Time Customer';
   createOrder?: boolean;
   product?: string;
   orderStatus?: OrderStatus;
   daysSinceDelivery?: number;
 }): ExtendedCustomerAccount {
   const id = `cust-${Date.now().toString().slice(-4)}`;
-  const tier = params.tier || 'Gold Member';
   const name = params.name.trim();
   const email = params.email.trim();
   const phone = params.phone?.trim() || '+91 98000 00000';
@@ -209,8 +168,7 @@ export function createCustomerAccount(params: {
     name,
     email,
     phone,
-    tier,
-    activeOrderId,
+    orderIds: activeOrderId ? [activeOrderId] : [],
     orderProduct,
     orderStatus,
     orderNotes,
@@ -241,8 +199,12 @@ export function getCustomerPersonalizedGreeting(customer?: ExtendedCustomerAccou
 
   const firstName = customer.name.split(' ')[0];
 
-  if (customer.activeOrderId) {
-    const orderDetails = getOrderDetails(customer.activeOrderId);
+  if (customer.orderIds.length > 1) {
+    return 'Namaste ' + firstName + '! I am Aria from Aura Skincare. Which order or product can I help you with?';
+  }
+
+  if (customer.orderIds.length === 1) {
+    const orderDetails = getOrderDetails(customer.orderIds[0]);
     if (orderDetails.found) {
       if (orderDetails.status === 'Out for Delivery') {
         return `Namaste ${firstName}! Thank you for calling Aura Skincare. I see your order for the ${orderDetails.product} is out for delivery today. How can I assist you?`;

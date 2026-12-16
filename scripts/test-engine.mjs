@@ -98,15 +98,23 @@ assert(normList.includes('orders,'), 'Word "orders," correctly present');
 
 // 5. CUSTOMER NAME LOOKUP TESTS
 console.log('\n👤 Group 5: Customer Name Lookup');
-import { findOrderByCustomerName } from '../lib/orderDatabase.ts';
-const priyaOrder = findOrderByCustomerName('Priya Sharma');
-assert(priyaOrder !== null && priyaOrder.orderId === 'ORD-101', 'Lookup by "Priya Sharma" finds ORD-101');
+import { findOrdersByCustomerName } from '../lib/orderDatabase.ts';
+const priyaOrders = findOrdersByCustomerName('Priya Sharma');
+assert(priyaOrders.length === 3, 'All demo orders belong to Priya Sharma');
+assert(findOrdersByCustomerName('Priya').length === 3, 'First name lookup includes all orders');
+assert(getOrderDetails('Priya Sharma').error === 'MULTIPLE_ORDERS', 'A name alone never picks the first order');
+assert(getOrderDetails('Priya ORD-999').found === false, 'An unknown ID stays unknown even with a matching name');
 
-const rahulOrder = findOrderByCustomerName('Rahul');
-assert(rahulOrder !== null && rahulOrder.orderId === 'ORD-102', 'Lookup by first name "Rahul" finds ORD-102');
-
-const ananyaOrder = getOrderDetails('Ananya Patel');
-assert(ananyaOrder.found === true && ananyaOrder.orderId === 'ORD-103', 'getOrderDetails directly supports customer name "Ananya Patel"');
+import { selectFallbackVoice, isPlaybackEcho } from '../lib/callAudio.ts';
+const unknown = { name: 'Default English', lang: 'en-IN' };
+const male = { name: 'Microsoft Ravi Natural', lang: 'en-IN' };
+const zira = { name: 'Microsoft Zira Desktop', lang: 'en-US' };
+const neerja = { name: 'Microsoft Neerja Online (Natural)', lang: 'en-IN' };
+assert(!selectFallbackVoice([unknown, male]), 'No fallback to a male or unspecified voice');
+assert(selectFallbackVoice([male, zira]) === zira, 'Select a known female fallback');
+assert(selectFallbackVoice([zira, neerja]) === neerja, 'Prefer Neerja when available');
+assert(isPlaybackEcho('calling Aura', 'Thank you for calling Aura.'), 'Filter partial playback echo');
+assert(!isPlaybackEcho('Wait', 'Please wait'), 'Allow direct interruptions');
 
 // 6. BOTANICAL PRODUCT & INGREDIENT CATALOG TESTS
 console.log('\n🌿 Group 6: Product & Ingredient Knowledge Base');
@@ -124,9 +132,11 @@ console.log('\n🎙️ Group 7: Customer Account & Personalized Greetings');
 import { getCustomerPersonalizedGreeting, SEED_CUSTOMERS } from '../lib/customerAccounts.ts';
 const priyaGreeting = getCustomerPersonalizedGreeting(SEED_CUSTOMERS[0]);
 assert(priyaGreeting.includes('Namaste Priya'), 'Greeting addresses Priya by first name');
-assert(priyaGreeting.includes('out for delivery'), 'Greeting recognizes ORD-101 is out for delivery');
+assert(SEED_CUSTOMERS[0].orderIds.join() === priyaOrders.map(order => order.orderId).join(), 'Demo profile links every order');
+assert(SEED_CUSTOMERS.filter(account => account.id !== 'guest').length === 1, 'Exactly one demo customer');
+assert(!priyaGreeting.includes('out for delivery'), 'Greeting does not assume a particular order');
 
-const guestGreeting = getCustomerPersonalizedGreeting(SEED_CUSTOMERS[3]);
+const guestGreeting = getCustomerPersonalizedGreeting(SEED_CUSTOMERS.find(account => account.id === 'guest'));
 assert(guestGreeting.includes('I am Aria from Aura Skincare'), 'Guest greeting provides friendly brand welcome');
 
 console.log(`\n🎉 SUMMARY: ${passedTests}/${totalTests} TESTS PASSED WITH 100% SUCCESS!\n`);

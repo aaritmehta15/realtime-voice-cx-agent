@@ -38,7 +38,7 @@ export default function ArchitecturePage() {
    - The Problem: Standard Speech-to-Text often transcribes Order IDs phonetically in multiple ways ("ORD 101", "order 101", "ORD one zero one", "o r d 101"), causing database lookup failures. Furthermore, long agent answers felt like an un-interruptible monologue that trapped the user.
    - So here is how I solved it:
      - I engineered a multi-stage regex entity extractor in lib/orderDatabase.ts that handles spoken numerical variations and normalizes them into canonical ORD-XXX format before querying the database.
-     - Alongside this, I engineered an active client-side Barge-In listener: the instant customer speech onset or a manual trigger (Spacebar/Tap) is detected during agent playback, the audio context is cancelled immediately, ducking the sound and switching state back to Listening seamlessly.
+     - During playback, speech recognition stays active. Speech onset lowers the audio volume and a new partial or final transcript interrupts Aria. Matching playback text is filtered as echo.
 
 2. Reverse-Engineering Microsoft's Breaking Upstream Protocol Update (October 23 vs. October 24, 2026 — Sec-MS-GEC v2 DRM Migration):
    - The Problem:

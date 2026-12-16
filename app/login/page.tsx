@@ -55,7 +55,6 @@ function LoginContent() {
   const [signupEmail, setSignupEmail] = useState('');
   const [signupPhone, setSignupPhone] = useState('+91 ');
   const [signupPassword, setSignupPassword] = useState('');
-  const [signupTier, setSignupTier] = useState<'Gold Member' | 'Silver Member' | 'First-Time Customer'>('Gold Member');
   const [attachOrder, setAttachOrder] = useState(true);
   const [selectedProduct, setSelectedProduct] = useState(AURA_PRODUCT_CATALOG[0].name);
   const [selectedStatus, setSelectedStatus] = useState<OrderStatus>('Processing');
@@ -93,7 +92,7 @@ function LoginContent() {
         router.push(redirectTarget);
       }, 700);
     } else {
-      setLoginError('No account found with this email or phone. Try one of the 1-click demo accounts below or create a new account.');
+      setLoginError('No account found with this email or phone. Try the demo account below or create a new account.');
     }
   };
 
@@ -134,7 +133,6 @@ function LoginContent() {
         name: signupName.trim(),
         email: signupEmail.trim(),
         phone: signupPhone.trim(),
-        tier: signupTier,
         createOrder: attachOrder,
         product: selectedProduct,
         orderStatus: selectedStatus,
@@ -221,19 +219,9 @@ function LoginContent() {
             <div>
               <div style={{ fontSize: '14px', fontWeight: 700, color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <span>Signed in as {currentCustomer.name}</span>
-                <span style={{
-                  fontSize: '10px',
-                  padding: '2px 8px',
-                  borderRadius: 'var(--radius-full)',
-                  background: 'rgba(245, 158, 11, 0.2)',
-                  color: 'var(--gold-light)',
-                  border: '1px solid rgba(245, 158, 11, 0.4)'
-                }}>
-                  {currentCustomer.tier}
-                </span>
               </div>
               <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                {currentCustomer.email} {currentCustomer.activeOrderId ? `• Order: ${currentCustomer.activeOrderId}` : ''}
+                {currentCustomer.email} {currentCustomer.orderIds.join(', ')}
               </div>
             </div>
           </div>
@@ -442,7 +430,7 @@ function LoginContent() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <Zap size={14} color="var(--gold-primary)" />
                   <span style={{ fontSize: '12px', fontWeight: 700, color: '#FFFFFF', letterSpacing: '0.02em', textTransform: 'uppercase' }}>
-                    1-Click Demo Accounts (Instant Test Access)
+                    Demo account
                   </span>
                 </div>
                 <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
@@ -494,12 +482,9 @@ function LoginContent() {
                       <div>
                         <div style={{ fontSize: '13px', fontWeight: 600, color: '#FFFFFF', display: 'flex', alignItems: 'center', gap: '6px' }}>
                           <span>{cust.name}</span>
-                          <span style={{ fontSize: '10px', color: 'var(--gold-light)' }}>
-                            • {cust.tier}
-                          </span>
                         </div>
                         <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                          {cust.activeOrderId}: {cust.orderProduct} ({cust.orderStatus})
+                          {cust.orderIds.join(', ')}
                         </div>
                       </div>
                     </div>
@@ -595,7 +580,7 @@ function LoginContent() {
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '14px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '14px', marginBottom: '14px' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
                   Mobile Number
@@ -620,28 +605,6 @@ function LoginContent() {
                 </div>
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                  Loyalty Membership
-                </label>
-                <select
-                  value={signupTier}
-                  onChange={(e) => setSignupTier(e.target.value as any)}
-                  style={{
-                    width: '100%',
-                    padding: '9px 12px',
-                    borderRadius: 'var(--radius-sm)',
-                    background: 'var(--bg-inset)',
-                    border: '1px solid var(--border-default)',
-                    color: '#FFFFFF',
-                    fontSize: '13px'
-                  }}
-                >
-                  <option value="Gold Member">Gold Member (Priority Concierge)</option>
-                  <option value="Silver Member">Silver Member</option>
-                  <option value="First-Time Customer">First-Time Customer</option>
-                </select>
-              </div>
             </div>
 
             <div style={{ marginBottom: '16px' }}>

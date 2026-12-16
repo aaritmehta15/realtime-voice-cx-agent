@@ -259,7 +259,7 @@ export default function AnalyticsPage() {
                     </span>
 
                     <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                      • {log.customerName} ({log.customerTier})
+                      • {log.customerName}
                     </span>
                   </div>
 

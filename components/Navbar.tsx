@@ -197,16 +197,6 @@ export default function Navbar() {
               >
                 <User size={13} color="var(--brand-light)" />
                 <span>{customer.name}</span>
-                <span style={{
-                  fontSize: '10px',
-                  padding: '1px 6px',
-                  borderRadius: 'var(--radius-full)',
-                  background: 'rgba(245, 158, 11, 0.2)',
-                  color: 'var(--gold-light)',
-                  fontWeight: 700
-                }}>
-                  {customer.tier.replace(' Member', '')}
-                </span>
                 <ChevronDown size={12} color="var(--text-secondary)" />
               </button>
 
@@ -237,7 +227,7 @@ export default function Navbar() {
                     <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>
                       {customer.email}
                     </div>
-                    {customer.activeOrderId && (
+                    {customer.orderIds.length > 0 && (
                       <Link
                         href="/orders"
                         onClick={() => setIsDropdownOpen(false)}
@@ -257,7 +247,7 @@ export default function Navbar() {
                         }}
                       >
                         <Package size={11} />
-                        <span>Order: {customer.activeOrderId} ({customer.orderStatus || 'Active'})</span>
+                        <span>{customer.orderIds.join(', ')}</span>
                       </Link>
                     )}
                   </div>
@@ -303,7 +293,7 @@ export default function Navbar() {
                       onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
                     >
                       <User size={13} color="var(--gold-primary)" />
-                      <span>Switch / Demo Logins</span>
+                      <span>Demo sign-in</span>
                     </Link>
 
                     <div style={{ paddingTop: '6px', borderTop: '1px solid var(--border-subtle)', marginTop: '4px' }}>

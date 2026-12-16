@@ -6,7 +6,7 @@
 [![React 19](https://img.shields.io/badge/React-19.3.1-blue?style=for-the-badge&logo=react)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-3178C6?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
 [![Turbopack](https://img.shields.io/badge/Turbopack-Enabled-0284C7?style=for-the-badge)](https://turbo.build/pack)
-[![Tests](https://img.shields.io/badge/Tests-62%2F62%20Passing-10B981?style=for-the-badge)](./scripts)
+[![Tests](https://img.shields.io/badge/Tests-78%2F78%20Passing-10B981?style=for-the-badge)](./scripts)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](https://opensource.org/licenses/MIT)
 
 **An enterprise-grade, sub-second latency browser voice assistant for D2C e-commerce with real-time Indian neural speech (`en-IN`), active client-side barge-in, reverse-engineered `Sec-MS-GEC` v2 DRM protocol, and deterministic policy guardrails.**
@@ -39,8 +39,8 @@ The system features client-side barge-in interruption, a multi-stage phonetic re
 | Capability | Category | Technical Implementation |
 | :--- | :--- | :--- |
 | **Real-Time Indian Voice Persona** | Voice AI | Studio-grade neural voice (*Aria*, `en-IN-NeerjaNeural`) with natural pronunciation of Indian names and currency (*Rupees*). |
-| **Sub-Second Latency Budget** | Performance | ~775ms round-trip latency budget (VAD 220ms, STT 180ms, LLM/Tool 240ms, AST Normalizer 15ms, TTS 120ms). |
-| **Client-Side Barge-In** | Audio Engineering | Instant playback ducking and AudioContext cancellation when customer speech onset is detected. |
+| **Response latency** | Performance | Direct order lookups, cached greeting audio and continuous speech recognition reduce waiting time. |
+| **Client-Side Barge-In** | Audio Engineering | Speech onset lowers playback volume. New caller speech interrupts Aria hands-free. |
 | **Deterministic Policy Guardrails** | AI Safety | Cancellations and returns strictly validated in code (`lib/orderDatabase.ts`); model cannot hallucinate unauthorized refunds. |
 | **Phonetic Entity Normalizer** | NLP / Regex | Parses spoken variants (*"order 101"*, *"ORD one zero one"*, *"o r d 101"*) into canonical `ORD-101`. |
 | **Live Function Calling & OMS Sync** | Full-Stack | Serverless tool execution (`get_order_details`, `cancel_order`) that mutates the live store and updates the UI in real time. |
@@ -85,7 +85,7 @@ The system features client-side barge-in interruption, a multi-stage phonetic re
 ## 4. Multi-Page Operations Console
 
 1. **`/` (Live Voice Studio):** Real-time conversational interface with reactive 60fps canvas waveform, live state badges (Listening / Thinking / Speaking), 1-click interactive demo scenarios, live transcript stream, and post-call audit modal.
-2. **`/orders` (Live Order Management System):** Real-time mock database cards for `ORD-101`, `ORD-102`, and `ORD-103`, complete with an interactive Order Creation Studio with catalog chips and dynamic voice synchronization. When Aria cancels `ORD-103` on a call, the status badge here updates from `Processing` to `Cancelled` in real time!
+2. **`/orders` (Live Order Management System):** Priya Sharma has three demo orders. The dashboard shows `ORD-101`, `ORD-102`, and `ORD-103`, complete with an interactive Order Creation Studio with catalog chips and dynamic voice synchronization. When Aria cancels `ORD-103` on a call, the status badge here updates from `Processing` to `Cancelled` in real time!
 3. **`/policies` (Brand Knowledge Hub):** Comprehensive, searchable policy cards covering Shipping, 7-Day Returns, Cancellations, and COD limits, accompanied by an interactive Policy Simulator.
 4. **`/analytics` (CRM Telemetry Console):** Archive of completed calls with inspectable JSON records, 1-click clipboard copy, and resolution metrics.
 5. **`/architecture` (System Design Dossier):** Interactive pipeline diagrams, latency waterfall, and deep-dive technical engineering trade-offs.
@@ -107,7 +107,7 @@ We selected a Decoupled Serverless Modular Voice Architecture built with Next.js
    - **The Problem:** Standard Speech-to-Text often transcribes Order IDs phonetically in multiple ways (*"ORD 101"*, *"order 101"*, *"ORD one zero one"*, *"o r d 101"*), causing database lookup failures. Furthermore, long agent answers felt like an un-interruptible monologue that trapped the user.
    - **The Solution:** 
      - Engineered a multi-stage regex entity extractor in `lib/orderDatabase.ts` that handles spoken numerical variations and normalizes them into canonical `ORD-XXX` format before querying the database.
-     - Engineered an active client-side **Barge-In listener**: the instant customer speech onset or a manual trigger (Spacebar/Tap) is detected during agent playback, the audio context is cancelled immediately, ducking the sound and switching state back to Listening seamlessly.
+     - During playback, speech recognition stays active. Speech onset lowers the audio volume and a new partial or final transcript interrupts Aria. Matching playback text is filtered as echo.
 
 2. **Reverse-Engineering Microsoft's Breaking Upstream Protocol Update (`Sec-MS-GEC` v2 DRM Migration):**
    - **The Problem:** Microsoft deprecated legacy v1 handshakes globally; all v1 requests were rejected with `Unexpected server response: 200` (WebSocket protocol downgrade / rejection) and strictly mandated a brand-new **`Sec-MS-GEC` v2 DRM protocol** (`Sec-MS-GEC-Version: 2-143.0.3650.75`), breaking third-party voice libraries worldwide overnight.
@@ -135,13 +135,13 @@ We selected a Decoupled Serverless Modular Voice Architecture built with Next.js
 
 ## 6. Testing & Deterministic Verification
 
-The codebase includes an automated unit and integration test suite covering 62 distinct test cases:
+The codebase includes an automated unit and integration test suite covering 78 distinct test cases.
 
 ```bash
-# Run Policy Engine, Regex Normalizer & Voice AST Unit Tests (44 Tests)
+# Run Policy Engine, Regex Normalizer & Voice AST Unit Tests (52 Tests)
 npx tsx scripts/test-engine.mjs
 
-# Run Serverless API Route Integration Tests (18 Tests)
+# Run Serverless API Route Integration Tests (26 Tests)
 npx tsx scripts/test-api.mjs
 ```
 

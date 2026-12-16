@@ -51,6 +51,8 @@ export async function POST(req: NextRequest) {
   "policy_compliance_notes": "Brief note on brand policy adherence during the call."
 }
 
+Use the order the caller selected. Ignore order numbers mentioned only as options. Use null for an overview of multiple orders.
+
 TRANSCRIPT:
 ${conversationText}
 
@@ -84,15 +86,11 @@ Respond ONLY with valid JSON. No markdown backticks or commentary.`;
     if (!summary) {
       const allText = conversationText.toLowerCase();
 
-      // Detect Order ID
-      let detectedOrderId: string | null = null;
-      for (const turn of transcript) {
-        const id = normalizeOrderId(turn.text);
-        if (id) {
-          detectedOrderId = id;
-          break;
-        }
-      }
+      // A list of choices is not evidence that the caller selected its first order.
+      const turns: CallTranscriptTurn[] = transcript;
+      const lastTool = turns.at(-1)?.toolCalls?.at(-1);
+      const lastRequest = turns.filter(turn => turn.speaker === 'customer').at(-1);
+      const detectedOrderId = normalizeOrderId(lastTool?.params.order_id ?? lastRequest?.text);
 
       // Detect Intent
       let intent: StructuredCallSummary['customer_intent'] = 'GENERAL_QUERY';
@@ -101,19 +99,24 @@ Respond ONLY with valid JSON. No markdown backticks or commentary.`;
       let sentiment: StructuredCallSummary['customer_sentiment'] = 'SATISFIED';
       let policyNotes = 'Aura Skincare brand policies were followed.';
 
-      if (allText.includes('cancel')) {
+      const customerText = turns.filter(turn => turn.speaker === 'customer')
+        .map(turn => turn.text.toLowerCase()).join(' ');
+      if (lastTool?.toolName === 'cancel_order' || customerText.includes('cancel')) {
         intent = 'CANCELLATION';
-        if (detectedOrderId === 'ORD-103' || allText.includes('successfully cancelled')) {
+        if (lastTool?.toolName === 'cancel_order' ? lastTool.result.success : allText.includes('successfully cancelled')) {
           status = 'RESOLVED';
-          summaryText = `Customer requested cancellation for order ${detectedOrderId || 'ORD-103'}. The order was in Processing and was successfully cancelled.`;
+          summaryText = 'The customer cancelled ' + (detectedOrderId || 'their order') + '.';
           policyNotes = 'Cancellation permitted as order status was Processing.';
-        } else if (detectedOrderId === 'ORD-101' || allText.includes('cannot cancel')) {
+        } else if (lastTool?.toolName === 'cancel_order' || allText.includes('cannot cancel')) {
           status = 'DENIED_POLICY_LIMITATION';
-          summaryText = `Customer requested cancellation for order ${detectedOrderId || 'ORD-101'}. Request was politely denied as the order is Out for Delivery with BlueDart; doorstep refusal advised.`;
+          summaryText = lastTool?.result.message || 'Cancellation was declined under the order policy.';
           sentiment = 'NEUTRAL';
-          policyNotes = 'Dispatched order cancellation denied per policy; doorstep refusal advised.';
+          policyNotes = 'Only processing orders can be cancelled.';
+        } else {
+          status = 'UNRESOLVED';
+          summaryText = 'The caller discussed cancellation. No cancellation was confirmed.';
         }
-      } else if (allText.includes('return') || allText.includes('refund')) {
+      } else if (customerText.includes('return') || customerText.includes('refund')) {
         intent = 'RETURN_REFUND';
         if (detectedOrderId === 'ORD-102') {
           status = 'DENIED_POLICY_LIMITATION';
@@ -124,10 +127,14 @@ Respond ONLY with valid JSON. No markdown backticks or commentary.`;
           status = 'INFO_PROVIDED';
           summaryText = 'Customer inquired about Aura Skincare return and refund terms. 7-day unopened return policy was explained.';
         }
-      } else if (allText.includes('track') || allText.includes('where is') || detectedOrderId) {
+      } else if (customerText.includes('track') || customerText.includes('where is') || customerText.includes('my orders') || detectedOrderId) {
         intent = 'ORDER_TRACKING';
         status = 'RESOLVED';
-        if (detectedOrderId === 'ORD-101') {
+        if (!detectedOrderId && customerText.includes('my orders')) {
+          summaryText = 'The customer requested an overview of their orders.';
+        } else if (lastTool?.result.status) {
+          summaryText = `The customer checked ${detectedOrderId}. Its status was ${lastTool.result.status}.`;
+        } else if (detectedOrderId === 'ORD-101') {
           summaryText = 'Customer asked about the delivery status of ORD-101. The order is out for delivery with BlueDart and expected by 6 PM today.';
         } else if (detectedOrderId === 'ORD-102') {
           summaryText = 'Customer checked status of ORD-102. Agent confirmed order was delivered 14 days ago via Delhivery.';

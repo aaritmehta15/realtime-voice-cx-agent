@@ -133,26 +133,10 @@ export const AURA_PRODUCT_CATALOG = [
   }
 ];
 
-export const DUMMY_CUSTOMER_ACCOUNTS = [
-  {
-    id: 'cust-101',
-    name: 'Priya Sharma',
-    email: 'priya.sharma@example.com',
-    tier: 'Gold Member' as const,
-    activeOrderId: 'ORD-101'
-  },
-  {
-    id: 'cust-102',
-    name: 'Rahul Verma',
-    email: 'rahul.verma@example.com',
-    tier: 'Silver Member' as const,
-    activeOrderId: 'ORD-102'
-  },
-  {
-    id: 'cust-103',
-    name: 'Ananya Patel',
-    email: 'ananya.patel@example.com',
-    tier: 'Gold Member' as const,
-    activeOrderId: 'ORD-103'
-  }
-];
+export const DEMO_CUSTOMER = {
+  id: 'cust-101',
+  name: 'Priya Sharma',
+  email: 'priya.sharma@aura.in',
+  phone: '+91 98201 44321',
+  orderIds: ['ORD-101', 'ORD-102', 'ORD-103']
+};
